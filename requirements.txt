@@ -1,0 +1,37 @@
+# ── Web framework ──────────────────────────────────────────────
+fastapi>=0.110
+uvicorn[standard]
+python-multipart
+
+# ── LLM + app data ───────────────────────────────────────────
+groq==0.5.0
+sqlalchemy[asyncio]
+aiosqlite
+asyncpg
+
+# ── STT (Whisper-CPP) ─────────────────────────────────────────
+pywhispercpp==1.4.1
+
+# ── TTS (Piper & Coqui) ───────────────────────────────────────
+piper-tts
+TTS
+
+# ── Audio processing ───────────────────────────────────────────
+soundfile
+numpy>=1.22.4,<2.0
+librosa>=0.10.1
+noisereduce
+scipy
+
+# ── Utilities ──────────────────────────────────────────────────
+pyyaml
+psutil
+requests
+python-dotenv
+
+# ── RAG ────────────────────────────────────────────────────────
+chromadb
+sentence-transformers
+pymupdf
+python-docx
+langchain-text-splitters

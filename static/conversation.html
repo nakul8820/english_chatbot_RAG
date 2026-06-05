@@ -1,0 +1,1287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Communication Crafts AI - Voice Assistant</title>
+    <!-- Outfit & JetBrains Mono Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg: #070913;
+            --card-bg: rgba(13, 17, 28, 0.45);
+            --card-border: rgba(255, 255, 255, 0.08);
+            --accent-cyan: #38bdf8;
+            --accent-indigo: #818cf8;
+            --accent-violet: #a78bfa;
+            --text-primary: #f3f4f6;
+            --text-secondary: #9ca3af;
+            --text-muted: #4b5563;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body { 
+            font-family: 'Outfit', sans-serif; 
+            background-color: var(--bg);
+            background-image: 
+                radial-gradient(circle at 50% 0%, rgba(56, 189, 248, 0.15) 0%, transparent 60%),
+                radial-gradient(circle at 10% 100%, rgba(129, 140, 248, 0.08) 0%, transparent 50%),
+                radial-gradient(circle at 90% 80%, rgba(167, 139, 250, 0.06) 0%, transparent 40%);
+            color: var(--text-primary); 
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            overflow: hidden;
+            padding: 1.5rem;
+        }
+
+        /* Console Glass Container */
+        .console-container {
+            width: 100%;
+            max-width: 900px;
+            height: 90vh;
+            background: rgba(10, 12, 22, 0.65);
+            border: 1px solid var(--card-border);
+            border-radius: 32px;
+            backdrop-filter: blur(25px);
+            -webkit-backdrop-filter: blur(25px);
+            box-shadow: 
+                0 30px 60px rgba(0, 0, 0, 0.6), 
+                inset 0 1px 0 rgba(255, 255, 255, 0.05);
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            position: relative;
+        }
+
+        /* Top Header */
+        .header {
+            padding: 1.25rem 2rem;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: rgba(18, 22, 38, 0.4);
+            z-index: 10;
+        }
+
+        .logo-section {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .logo-gradient {
+            font-size: 1.4rem;
+            font-weight: 700;
+            background: linear-gradient(to right, var(--accent-cyan), var(--accent-indigo));
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            letter-spacing: -0.5px;
+        }
+
+        .status-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 6px 14px;
+            background: rgba(255, 255, 255, 0.04);
+            border: 1px solid rgba(255, 255, 255, 0.05);
+            border-radius: 20px;
+            font-size: 0.8rem;
+            font-weight: 500;
+            color: var(--text-secondary);
+        }
+
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: #10b981;
+            box-shadow: 0 0 10px #10b981;
+            transition: all 0.3s ease;
+        }
+
+        .status-dot.offline {
+            background: #ef4444;
+            box-shadow: 0 0 10px #ef4444;
+        }
+
+        /* State Indicator Row */
+        .state-panel {
+            display: flex;
+            align-items: center;
+            gap: 1.5rem;
+            padding: 1rem 2rem;
+            background: rgba(18, 22, 38, 0.2);
+            border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+        }
+
+        /* 3D Liquid Orb */
+        .orb-container {
+            position: relative;
+            width: 44px;
+            height: 44px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        .orb {
+            width: 32px;
+            height: 32px;
+            border-radius: 50%;
+            background: radial-gradient(circle at 30% 30%, var(--accent-cyan), var(--accent-indigo));
+            box-shadow: 0 0 20px rgba(56, 189, 248, 0.6);
+            transition: all 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            animation: orb-breath 3s infinite ease-in-out;
+        }
+
+        /* Orb States */
+        .orb.listening {
+            background: radial-gradient(circle at 30% 30%, var(--accent-cyan), var(--accent-violet));
+            box-shadow: 0 0 30px rgba(56, 189, 248, 0.8);
+            transform: scale(1.15);
+            animation: orb-listen-pulse 1.5s infinite ease-in-out;
+        }
+
+        .orb.thinking {
+            background: radial-gradient(circle at 30% 30%, var(--accent-violet), #ec4899);
+            box-shadow: 0 0 35px rgba(167, 139, 250, 0.8);
+            animation: orb-spin 2s infinite linear;
+        }
+
+        .orb.speaking {
+            background: radial-gradient(circle at 30% 30%, var(--accent-indigo), var(--accent-cyan));
+            box-shadow: 0 0 40px rgba(129, 140, 248, 0.9);
+            transform: scale(1.1);
+            animation: orb-speak-bounce 0.8s infinite alternate ease-in-out;
+        }
+
+        /* Waveform Canvas inside panel */
+        .wave-container {
+            flex: 1;
+            height: 40px;
+            position: relative;
+            display: flex;
+            align-items: center;
+        }
+
+        canvas#waveCanvas {
+            width: 100%;
+            height: 36px;
+            opacity: 0.85;
+        }
+
+        .voice-state-text {
+            font-size: 0.9rem;
+            font-weight: 600;
+            color: var(--accent-cyan);
+            min-width: 110px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        /* Chat Log */
+        .chat-log {
+            flex: 1;
+            padding: 2rem;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 1.5rem;
+            scrollbar-width: thin;
+            scrollbar-color: rgba(255, 255, 255, 0.08) transparent;
+        }
+
+        .chat-log::-webkit-scrollbar {
+            width: 6px;
+        }
+
+        .chat-log::-webkit-scrollbar-thumb {
+            background-color: rgba(255, 255, 255, 0.08);
+            border-radius: 10px;
+        }
+
+        /* Message Bubbles */
+        .message {
+            max-width: 80%;
+            padding: 1.1rem 1.4rem;
+            border-radius: 20px;
+            font-size: 1.05rem;
+            line-height: 1.6;
+            letter-spacing: 0.1px;
+            white-space: pre-wrap;
+            animation: msg-slide 0.3s cubic-bezier(0.23, 1, 0.32, 1) both;
+        }
+
+        .user-msg {
+            background: linear-gradient(135deg, rgba(56, 189, 248, 0.1), rgba(129, 140, 248, 0.05));
+            border: 1px solid rgba(56, 189, 248, 0.2);
+            align-self: flex-end;
+            border-bottom-right-radius: 4px;
+            color: #bae6fd;
+            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.15);
+        }
+
+        .ai-msg {
+            background: rgba(255, 255, 255, 0.03);
+            border: 1px solid rgba(255, 255, 255, 0.06);
+            align-self: flex-start;
+            border-bottom-left-radius: 4px;
+            color: var(--text-primary);
+            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.1);
+        }
+
+        .ai-msg-error {
+            background: rgba(239, 68, 68, 0.08);
+            border: 1px solid rgba(239, 68, 68, 0.2);
+            align-self: flex-start;
+            color: #fca5a5;
+        }
+
+        /* Claude-style sentence highlighting classes */
+        .sentence {
+            opacity: 0.45;
+            transition: all 0.35s ease;
+            display: inline;
+            position: relative;
+            white-space: pre-wrap;
+            word-wrap: break-word;
+        }
+
+        .sentence.active {
+            opacity: 1;
+            font-weight: 500;
+            background: linear-gradient(to right, #38bdf8, #818cf8, #c084fc);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            text-shadow: 0 0 12px rgba(56, 189, 248, 0.3);
+        }
+
+        .sentence.completed {
+            opacity: 1;
+            color: var(--text-primary);
+            -webkit-text-fill-color: initial;
+            background: none;
+            text-shadow: none;
+        }
+
+        .reference-panel {
+            margin-top: 14px;
+            padding-top: 12px;
+            border-top: 1px solid rgba(255, 255, 255, 0.08);
+            font-size: 0.78rem;
+            color: var(--text-secondary);
+        }
+
+        .reference-title {
+            font-weight: 700;
+            color: var(--accent-cyan);
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            margin-bottom: 8px;
+        }
+
+        .reference-item {
+            margin-top: 8px;
+            line-height: 1.45;
+        }
+
+        .reference-source {
+            color: var(--text-primary);
+            font-weight: 600;
+        }
+
+        /* Bottom Controls Bar */
+        .input-bar-container {
+            padding: 1.5rem 2rem;
+            border-top: 1px solid rgba(255, 255, 255, 0.06);
+            background: rgba(10, 12, 22, 0.85);
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+
+        .input-bar {
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+            background: rgba(5, 7, 13, 0.95);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            border-radius: 24px;
+            padding: 6px 8px 6px 18px;
+            box-shadow: 
+                inset 0 2px 5px rgba(0, 0, 0, 0.5),
+                0 4px 20px rgba(0, 0, 0, 0.3);
+            transition: all 0.3s cubic-bezier(0.19, 1, 0.22, 1);
+        }
+
+        .input-bar:focus-within {
+            border-color: rgba(56, 189, 248, 0.4);
+            box-shadow: 
+                inset 0 2px 5px rgba(0, 0, 0, 0.5),
+                0 0 20px rgba(56, 189, 248, 0.15);
+        }
+
+        .input-bar input {
+            flex: 1;
+            background: transparent;
+            border: none;
+            outline: none;
+            color: var(--text-primary);
+            font-size: 1.05rem;
+            font-family: inherit;
+            padding: 12px 0;
+        }
+
+        .input-bar input::placeholder {
+            color: var(--text-muted);
+            font-weight: 400;
+        }
+
+        /* Interactive Buttons */
+        .btn-mic {
+            width: 44px;
+            height: 44px;
+            border-radius: 16px;
+            background: rgba(255, 255, 255, 0.03);
+            border: 1px solid rgba(255, 255, 255, 0.06);
+            color: var(--text-secondary);
+            cursor: pointer;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            position: relative;
+            transition: all 0.25s cubic-bezier(0.19, 1, 0.22, 1);
+        }
+
+        .btn-mic:hover {
+            background: rgba(56, 189, 248, 0.12);
+            color: var(--accent-cyan);
+            border-color: rgba(56, 189, 248, 0.3);
+            transform: scale(1.05);
+        }
+
+        .btn-mic.active {
+            background: #ef4444;
+            color: #ffffff;
+            border-color: #f87171;
+            box-shadow: 0 0 20px rgba(239, 68, 68, 0.6);
+            animation: pulse-red 1.5s infinite;
+        }
+
+        .btn-send {
+            width: 44px;
+            height: 44px;
+            border-radius: 16px;
+            background: linear-gradient(135deg, var(--accent-cyan), var(--accent-indigo));
+            border: none;
+            color: #ffffff;
+            cursor: pointer;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            transition: all 0.25s cubic-bezier(0.19, 1, 0.22, 1);
+            box-shadow: 0 4px 12px rgba(56, 189, 248, 0.25);
+        }
+
+        .btn-send:hover {
+            transform: translateY(-2px) scale(1.03);
+            box-shadow: 0 6px 16px rgba(56, 189, 248, 0.35);
+        }
+
+        .btn-send:active {
+            transform: translateY(0) scale(1);
+        }
+
+        /* Floating Settings Overlay */
+        .settings-bar {
+            position: fixed;
+            bottom: 24px;
+            right: 24px;
+            z-index: 100;
+        }
+
+        .settings-btn {
+            width: 48px;
+            height: 48px;
+            border-radius: 50%;
+            background: rgba(15, 20, 32, 0.85);
+            border: 1px solid var(--card-border);
+            color: var(--text-secondary);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            cursor: pointer;
+            backdrop-filter: blur(10px);
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+            transition: all 0.3s ease;
+        }
+
+        .settings-btn:hover {
+            color: var(--accent-cyan);
+            border-color: rgba(56, 189, 248, 0.4);
+            transform: rotate(45deg);
+        }
+
+        .settings-panel {
+            position: absolute;
+            bottom: 64px;
+            right: 0;
+            width: 320px;
+            background: rgba(13, 16, 28, 0.95);
+            border: 1px solid var(--card-border);
+            border-radius: 24px;
+            padding: 1.5rem;
+            display: none;
+            backdrop-filter: blur(15px);
+            box-shadow: 0 15px 40px rgba(0, 0, 0, 0.6);
+            animation: scale-up 0.25s cubic-bezier(0.165, 0.84, 0.44, 1) both;
+        }
+
+        .settings-panel.show { 
+            display: block; 
+        }
+
+        .setting-item { 
+            margin-bottom: 1.25rem; 
+        }
+
+        .setting-item label { 
+            display: block; 
+            font-size: 0.82rem; 
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            color: var(--text-secondary); 
+            margin-bottom: 8px; 
+        }
+
+        select, input[type="text"] {
+            width: 100%;
+            background: rgba(6, 8, 14, 0.8);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            color: var(--text-primary);
+            padding: 10px 14px;
+            border-radius: 12px;
+            font-family: inherit;
+            font-size: 0.9rem;
+            outline: none;
+            transition: border-color 0.2s ease;
+        }
+
+        select:focus, input[type="text"]:focus {
+            border-color: var(--accent-cyan);
+        }
+
+        input[type="range"] {
+            width: 100%;
+            accent-color: var(--accent-cyan);
+            background: transparent;
+            cursor: pointer;
+        }
+
+        .checkbox-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            color: var(--text-primary);
+            font-size: 0.9rem;
+        }
+
+        .checkbox-row input[type="checkbox"] {
+            width: 18px;
+            height: 18px;
+            accent-color: var(--accent-cyan);
+        }
+
+        /* Animations */
+        @keyframes orb-breath {
+            0% { transform: scale(1); opacity: 0.85; }
+            50% { transform: scale(1.08); opacity: 1; box-shadow: 0 0 25px rgba(56, 189, 248, 0.8); }
+            100% { transform: scale(1); opacity: 0.85; }
+        }
+
+        @keyframes orb-listen-pulse {
+            0% { transform: scale(1.1); box-shadow: 0 0 20px rgba(56, 189, 248, 0.7); }
+            50% { transform: scale(1.22); box-shadow: 0 0 35px rgba(129, 140, 248, 0.9), 0 0 15px rgba(167, 139, 250, 0.5); }
+            100% { transform: scale(1.1); box-shadow: 0 0 20px rgba(56, 189, 248, 0.7); }
+        }
+
+        @keyframes orb-spin {
+            100% { transform: rotate(360deg); }
+        }
+
+        @keyframes orb-speak-bounce {
+            0% { transform: translateY(0) scale(1.08); box-shadow: 0 0 25px rgba(56, 189, 248, 0.8); }
+            100% { transform: translateY(-4px) scale(1.15); box-shadow: 0 0 45px rgba(129, 140, 248, 0.95); }
+        }
+
+        @keyframes pulse-red {
+            0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.6); }
+            70% { box-shadow: 0 0 0 12px rgba(239, 68, 68, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+        }
+
+        @keyframes msg-slide {
+            from { opacity: 0; transform: translateY(12px) scale(0.98); }
+            to { opacity: 1; transform: translateY(0) scale(1); }
+        }
+
+        @keyframes scale-up {
+            from { transform: scale(0.95); opacity: 0; }
+            to { transform: scale(1); opacity: 1; }
+        }
+    </style>
+</head>
+<body>
+    <div class="console-container">
+        <!-- Top Bar -->
+        <header class="header">
+            <div class="logo-section">
+                <span class="logo-gradient">CC Ahmedabad AI</span>
+                <div class="status-badge">
+                    <div id="status-dot" class="status-dot"></div>
+                    <span id="status-text">Online</span>
+                </div>
+            </div>
+            <div style="font-size: 0.85rem; color: var(--text-secondary); font-weight: 500;">
+                English Voice Agent
+            </div>
+        </header>
+
+        <!-- Status Visualizer Panel (Compact/Neat Row) -->
+        <div class="state-panel">
+            <div class="orb-container">
+                <div id="orb" class="orb"></div>
+            </div>
+            <div style="display: flex; flex-direction: column; gap: 2px;">
+                <span class="voice-state-text" id="voice-state">Ready</span>
+            </div>
+            <div class="wave-container">
+                <canvas id="waveCanvas"></canvas>
+            </div>
+        </div>
+
+        <!-- Chat Container -->
+        <div class="chat-log" id="chat-log">
+            <div class="message ai-msg">
+                <span class="sentence completed">Hello! I am Communication Crafts' English AI voice assistant. You can start a conversation by typing your message or speaking directly! How can I help you today?</span>
+            </div>
+        </div>
+
+        <!-- Dynamic Dual-Input Bottom Controls -->
+        <div class="input-bar-container">
+            <div class="input-bar">
+                <!-- Push-to-talk microphone button -->
+                <button id="btn-toggle-voice" class="btn-mic" title="Hold to talk">
+                    <svg id="mic-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
+                </button>
+                
+                <!-- Text Message Typing Input -->
+                <input type="text" id="text-input" placeholder="Type your message here or hold the mic..." autocomplete="off">
+                
+                <!-- Send Text Button -->
+                <button id="btn-send" class="btn-send" title="Send message">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Floating Overlay Settings Panel -->
+    <div class="settings-bar">
+        <div class="settings-panel" id="settings-panel">
+            <div class="setting-item">
+                <label>Assistant Profile</label>
+                <select id="assistant-select">
+                    <option value="">Default English</option>
+                </select>
+            </div>
+            <div class="setting-item">
+                <label>Conversation Session</label>
+                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                    <span id="conversation-id-label" style="font-size: 0.95rem; color: #e5e7eb;">Session: none</span>
+                    <button id="btn-reset-conversation" class="btn-send" style="padding: 0.45rem 0.8rem; height: auto;">New conversation</button>
+                </div>
+            </div>
+            <div class="setting-item">
+                <label>System Prompt Override</label>
+                <input type="text" id="sys-prompt" value="" placeholder="Default (Loaded from communication_crafts_english_system_prompt.txt)">
+            </div>
+            <div class="setting-item">
+                <label>Knowledge Base</label>
+                <div class="checkbox-row">
+                    <span>Use RAG</span>
+                    <input type="checkbox" id="use-rag" checked>
+                </div>
+            </div>
+            <div class="setting-item">
+                <label>Voice Output</label>
+                <div class="checkbox-row">
+                    <span>Speak replies</span>
+                    <input type="checkbox" id="use-speech" checked>
+                </div>
+            </div>
+        </div>
+        <button class="settings-btn" onclick="document.getElementById('settings-panel').classList.toggle('show')">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33 1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82 1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+    </div>
+
+    <script>
+        // --- State Management ---
+        const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const chatLog = document.getElementById('chat-log');
+        const statusText = document.getElementById('status-text');
+        const statusDot = document.getElementById('status-dot');
+        const voiceState = document.getElementById('voice-state');
+        const orb = document.getElementById('orb');
+        const textInput = document.getElementById('text-input');
+        const btnSend = document.getElementById('btn-send');
+        const btnMic = document.getElementById('btn-toggle-voice');
+        const conversationIdLabel = document.getElementById('conversation-id-label');
+        const resetConversationButton = document.getElementById('btn-reset-conversation');
+        
+        let ws = null;
+        let isRecording = false;
+        let isPreparingMic = false;
+        let micRequestId = 0;
+        let conversationId = localStorage.getItem('voice_chat_id') || null;
+        
+        function updateConversationLabel() {
+            conversationIdLabel.innerText = conversationId
+                ? `Session: ${conversationId.slice(0, 8)}...`
+                : 'Session: none';
+        }
+
+        function clearConversationSession() {
+            conversationId = null;
+            localStorage.removeItem('voice_chat_id');
+            updateConversationLabel();
+            appendMessage('Started a new conversation session.', 'ai-msg');
+        }
+
+        updateConversationLabel();
+
+        resetConversationButton.addEventListener('click', () => {
+            clearConversationSession();
+        });
+
+        // Audio Pipeline State
+        let audioContext = null;
+        let analyser = null;
+        let mediaStream = null;
+        let processor = null;
+        let isPlaying = false;
+        const player = new Audio();
+
+        // Highlighting Playback Sync Queue
+        let playbackQueue = [];
+        let segmentIdCounter = 0;
+        let currentActiveSpan = null;
+        let currentAiMsgElement = null; // Container for active AI bubble streaming text
+        let lastAiMsgElement = null;
+        let pendingReferences = [];
+        const segmentElements = new Map();
+
+        let audioChunks = [];
+
+        // --- Fluid Visualizer States ---
+        function setOrbState(state) {
+            orb.className = 'orb'; // Reset classes
+            if (state === 'listening') {
+                orb.classList.add('listening');
+            } else if (state === 'thinking') {
+                orb.classList.add('thinking');
+            } else if (state === 'speaking') {
+                orb.classList.add('speaking');
+            }
+        }
+
+        // --- WebSocket Management ---
+        function connect() {
+            ws = new WebSocket(`${wsProtocol}//${window.location.host}/api/conversation`);
+            ws.onopen = () => {
+                statusText.innerText = 'Online';
+                statusDot.className = 'status-dot';
+                setOrbState('idle');
+            };
+            ws.onmessage = handleMessage;
+            ws.onclose = () => {
+                statusText.innerText = 'Offline';
+                statusDot.className = 'status-dot offline';
+                setOrbState('connecting');
+                setTimeout(connect, 2000);
+            };
+        }
+
+        function handleMessage(event) {
+            const data = JSON.parse(event.data);
+            
+            if (data.error) {
+                console.error("Server Error:", data.error);
+                appendMessage(`Error: ${data.error}`, 'ai-msg-error');
+                resetToReady();
+                return;
+            }
+
+            if (data.type === 'meta') {
+                conversationId = data.conversation_id;
+                if (conversationId) {
+                    localStorage.setItem('voice_chat_id', conversationId);
+                }
+                updateConversationLabel();
+                if (data.rag) {
+                    pendingReferences = data.rag.references || [];
+                    console.log('[RAG] References loaded:', {
+                        chunks_used: data.rag.chunks,
+                        sources: data.rag.sources || [],
+                        references_count: pendingReferences.length,
+                        references: pendingReferences
+                    });
+                }
+            } else if (data.type === 'stt_result') {
+                // When microphone input is transcribed
+                appendMessage(data.text, 'user-msg');
+                // Reset AI message container for fresh response bubble
+                currentAiMsgElement = null;
+                voiceState.innerText = "Thinking...";
+                setOrbState('thinking');
+            } else if (data.type === 'chunk') {
+                // Streamed text sentence from AI; audio may arrive separately.
+                console.log('[DEBUG] Chunk received:', data.text.substring(0, 100));
+                updateAiMessageChunk(data);
+            } else if (data.type === 'audio') {
+                attachAudioToChunk(data);
+            } else if (data.type === 'done') {
+                // Generation completed. Check if we're done speaking
+                console.log('[DEBUG] Conversation done');
+                if (lastAiMsgElement && pendingReferences.length > 0) {
+                    appendReferences(lastAiMsgElement, pendingReferences);
+                    pendingReferences = [];
+                }
+                currentAiMsgElement = null;  // Reset for next conversation
+                if (!isPlaying && playbackQueue.length === 0) {
+                    resetToReady();
+                }
+            }
+        }
+
+        function resetToReady() {
+            audioChunks = [];
+            voiceState.innerText = "Ready";
+            setOrbState('idle');
+            drawFlatLine();
+        }
+
+        // --- Synchronized AI Speech Highlighting Engine ---
+        function updateAiMessageChunk(data) {
+            const text = data.text || "";
+            if (!text || !text.trim()) return;
+
+            console.log('[DEBUG] updateAiMessageChunk called with text:', text.substring(0, 50), 'currentAiMsgElement:', currentAiMsgElement ? 'exists' : 'null');
+            // If we don't have an active AI container bubble, create one
+            if (!currentAiMsgElement) {
+                currentAiMsgElement = document.createElement('div');
+                currentAiMsgElement.className = 'message ai-msg';
+                chatLog.appendChild(currentAiMsgElement);
+                chatLog.scrollTop = chatLog.scrollHeight;
+            }
+            lastAiMsgElement = currentAiMsgElement;
+
+            // Create sentence span with dim opacity initially
+            const segmentId = data.segment_id || 'seg-' + (segmentIdCounter++);
+            const span = document.createElement('span');
+            span.id = segmentId;
+            span.className = 'sentence';
+            span.innerText = text + " ";
+            currentAiMsgElement.appendChild(span);
+            segmentElements.set(segmentId, span);
+            chatLog.scrollTop = chatLog.scrollHeight;
+
+            if (!data.speech) {
+                span.classList.add('completed');
+            }
+        }
+
+        function attachAudioToChunk(data) {
+            if (!data.segment_id) return;
+            const span = segmentElements.get(data.segment_id);
+            if (!span) return;
+            if (!data.audio_b64) {
+                span.classList.add('completed');
+                if (data.error) console.error("TTS error:", data.error);
+                return;
+            }
+            const blob = b64ToBlob(data.audio_b64);
+            const audioUrl = URL.createObjectURL(blob);
+            playbackQueue.push({
+                segmentId: data.segment_id,
+                text: span.innerText,
+                audioUrl
+            });
+            if (!isPlaying) {
+                playNext();
+            }
+        }
+
+        function appendReferences(container, references) {
+            // Remove any existing reference panel
+            const existingPanel = container.querySelector('.reference-panel');
+            if (existingPanel) {
+                existingPanel.remove();
+            }
+
+            // Return early if no references
+            if (!references || references.length === 0) {
+                return;
+            }
+
+            // Build and append panel as an expandable details element
+            const panel = document.createElement('details');
+            panel.className = 'reference-panel';
+            const title = document.createElement('summary');
+            title.className = 'reference-title';
+            title.innerText = 'References';
+            title.style.cursor = 'pointer';
+            panel.appendChild(title);
+
+            const content = document.createElement('div');
+            content.style.marginTop = '0.5rem';
+
+            references.forEach(ref => {
+                const item = document.createElement('div');
+                item.className = 'reference-item';
+                const source = document.createElement('div');
+                source.className = 'reference-source';
+                source.innerText = `${ref.index}. ${ref.source}${ref.chunk_index !== null && ref.chunk_index !== undefined ? `, chunk ${ref.chunk_index}` : ''}`;
+                const preview = document.createElement('div');
+                preview.innerText = ref.preview || '';
+                item.appendChild(source);
+                item.appendChild(preview);
+                content.appendChild(item);
+            });
+
+            panel.appendChild(content);
+
+            container.appendChild(panel);
+            chatLog.scrollTop = chatLog.scrollHeight;
+        }
+
+        function playNext() {
+            if (playbackQueue.length === 0) {
+                isPlaying = false;
+                resetToReady();
+                return;
+            }
+
+            isPlaying = true;
+            const nextChunk = playbackQueue.shift();
+            const span = document.getElementById(nextChunk.segmentId);
+
+            if (span) {
+                // Demote previously active span to fully completed state
+                if (currentActiveSpan) {
+                    currentActiveSpan.classList.remove('active');
+                    currentActiveSpan.classList.add('completed');
+                }
+                // Activate current span with glowing gradient styles
+                currentActiveSpan = span;
+                span.classList.add('active');
+                span.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            }
+
+            if (nextChunk.audioUrl) {
+                voiceState.innerText = "Speaking...";
+                setOrbState('speaking');
+                player.src = nextChunk.audioUrl;
+                player.play().catch(err => {
+                    console.error("Audio playback error:", err);
+                    // Skip ahead if blocked
+                    setTimeout(playNext, 100);
+                });
+            } else {
+                // If text only, simulate speaking delay based on words
+                voiceState.innerText = "Thinking...";
+                setOrbState('thinking');
+                const wordCount = nextChunk.text.split(" ").length;
+                const readingDelay = Math.max(1000, wordCount * 300);
+                setTimeout(() => {
+                    if (span) {
+                        span.classList.remove('active');
+                        span.classList.add('completed');
+                    }
+                    playNext();
+                }, readingDelay);
+            }
+        }
+
+        player.onended = () => {
+            if (currentActiveSpan) {
+                currentActiveSpan.classList.remove('active');
+                currentActiveSpan.classList.add('completed');
+                currentActiveSpan = null;
+            }
+            playNext();
+        };
+
+        // --- Audio Interrupt / Reset ---
+        function stopAllPlayback() {
+            player.pause();
+            player.src = "";
+            isPlaying = false;
+
+            // Revoke active audio URL blobs to free RAM
+            playbackQueue.forEach(c => {
+                if (c.audioUrl) {
+                    URL.revokeObjectURL(c.audioUrl);
+                }
+            });
+            playbackQueue = [];
+
+            if (currentActiveSpan) {
+                currentActiveSpan.classList.remove('active');
+                currentActiveSpan.classList.add('completed');
+                currentActiveSpan = null;
+            }
+            // Reset AI message container on user interrupt
+            currentAiMsgElement = null;
+        }
+
+        // --- Speech Processing Pipeline ---
+        async function startPushToTalk() {
+            if (isRecording || isPreparingMic) return;
+            isPreparingMic = true;
+            const requestId = ++micRequestId;
+            stopAllPlayback();
+            audioChunks = [];
+
+            if (!audioContext) {
+                audioContext = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
+            }
+            if (audioContext.state === 'suspended') {
+                await audioContext.resume();
+            }
+            
+            try {
+                mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                if (!isPreparingMic || requestId !== micRequestId) {
+                    mediaStream.getTracks().forEach(t => t.stop());
+                    mediaStream = null;
+                    return;
+                }
+                const source = audioContext.createMediaStreamSource(mediaStream);
+                analyser = audioContext.createAnalyser();
+                analyser.fftSize = 256;
+                source.connect(analyser);
+
+                const bufferSize = 4096;
+                processor = audioContext.createScriptProcessor(bufferSize, 1, 1);
+                source.connect(processor);
+                processor.connect(audioContext.destination);
+
+                isRecording = true;
+                isPreparingMic = false;
+                btnMic.classList.add('active');
+                btnMic.title = "Release to send";
+                voiceState.innerText = "Listening...";
+                setOrbState('listening');
+
+                processor.onaudioprocess = (e) => {
+                    if (!isRecording || isPlaying) {
+                        drawFlatLine();
+                        return;
+                    }
+
+                    const input = e.inputBuffer.getChannelData(0);
+                    
+                    // Root Mean Square (volume computation)
+                    let sum = 0;
+                    for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
+                    const rms = Math.sqrt(sum / input.length);
+
+                    drawWave(rms);
+                    audioChunks.push(new Float32Array(input));
+                };
+
+            } catch (err) {
+                if (requestId !== micRequestId) return;
+                console.error("Microphone access denied:", err);
+                alert("Microphone access denied. Please allow microphone permissions.");
+                isRecording = false;
+                isPreparingMic = false;
+                btnMic.classList.remove('active');
+                btnMic.title = "Hold to talk";
+                setOrbState('idle');
+            }
+        }
+
+        function stopMicStream() {
+            btnMic.classList.remove('active');
+            btnMic.title = "Hold to talk";
+            
+            if (mediaStream) {
+                mediaStream.getTracks().forEach(t => t.stop());
+                mediaStream = null;
+            }
+            if (processor) {
+                processor.disconnect();
+                processor = null;
+            }
+        }
+
+        function finishPushToTalk(cancel = false) {
+            if (!isRecording && !isPreparingMic) return;
+            micRequestId++;
+            isRecording = false;
+            isPreparingMic = false;
+            stopMicStream();
+
+            if (cancel) {
+                resetToReady();
+                return;
+            }
+
+            if (audioChunks.length === 0) {
+                resetToReady();
+                return;
+            }
+
+            voiceState.innerText = "Processing...";
+            setOrbState('thinking');
+
+            const blob = encodeWAV(audioChunks);
+            sendAudio(blob);
+            audioChunks = [];
+        }
+
+        // --- Text Sending (Typing Input) ---
+        function sendTextMsg() {
+            const val = textInput.value.trim();
+            if (!val) return;
+
+            // Stop any active AI speech / queue immediately
+            stopAllPlayback();
+
+            appendMessage(val, 'user-msg');
+            textInput.value = "";
+
+            voiceState.innerText = "Thinking...";
+            setOrbState('thinking');
+
+            const payload = {
+                input_type: "text",
+                text: val,
+                conversation_id: conversationId,
+                assistant_profile_id: document.getElementById('assistant-select').value || null,
+                system_prompt: document.getElementById('sys-prompt').value,
+                use_rag: document.getElementById('use-rag').checked,
+                output_type: document.getElementById('use-speech').checked ? "audio" : "text"
+            };
+
+            if (ws && ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify(payload));
+            } else {
+                appendMessage("Error: Server disconnected. Attempting to reconnect...", "ai-msg-error");
+                connect();
+            }
+        }
+
+        // --- WAV Encoder ---
+        function encodeWAV(chunks) {
+            const length = chunks.reduce((acc, c) => acc + c.length, 0);
+            const buffer = new ArrayBuffer(44 + length * 2);
+            const view = new DataView(buffer);
+
+            writeString(view, 0, 'RIFF');
+            view.setUint32(4, 36 + length * 2, true);
+            writeString(view, 8, 'WAVE');
+            writeString(view, 12, 'fmt ');
+            view.setUint32(16, 16, true);
+            view.setUint16(20, 1, true); // PCM
+            view.setUint16(22, 1, true); // Mono
+            view.setUint32(24, 16000, true);
+            view.setUint32(28, 16000 * 2, true);
+            view.setUint16(32, 2, true);
+            view.setUint16(34, 16, true);
+            writeString(view, 36, 'data');
+            view.setUint32(40, length * 2, true);
+
+            let offset = 44;
+            for (let i = 0; i < chunks.length; i++) {
+                for (let j = 0; j < chunks[i].length; j++) {
+                    const s = Math.max(-1, Math.min(1, chunks[i][j]));
+                    view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+                    offset += 2;
+                }
+            }
+            return new Blob([buffer], { type: 'audio/wav' });
+        }
+
+        function writeString(view, offset, string) {
+            for (let i = 0; i < string.length; i++) {
+                view.setUint8(offset + i, string.charCodeAt(i));
+            }
+        }
+
+        function sendAudio(blob) {
+            const reader = new FileReader();
+            reader.readAsDataURL(blob);
+            reader.onloadend = () => {
+                const base64 = reader.result.split(',')[1];
+                const payload = {
+                    input_type: "audio",
+                    audio_b64: base64,
+                    conversation_id: conversationId,
+                    assistant_profile_id: document.getElementById('assistant-select').value || null,
+                    system_prompt: document.getElementById('sys-prompt').value,
+                    use_rag: document.getElementById('use-rag').checked,
+                    output_type: document.getElementById('use-speech').checked ? "audio" : "text"
+                };
+                if (ws && ws.readyState === WebSocket.OPEN) {
+                    ws.send(JSON.stringify(payload));
+                }
+            };
+        }
+
+        // --- Helper Audio Utils ---
+        function b64ToBlob(b64) {
+            const byteChars = atob(b64);
+            const byteNums = new Array(byteChars.length);
+            for (let i = 0; i < byteChars.length; i++) byteNums[i] = byteChars.charCodeAt(i);
+            return new Blob([new Uint8Array(byteNums)], { type: 'audio/wav' });
+        }
+
+        function appendMessage(text, className) {
+            const div = document.createElement('div');
+            div.className = `message ${className}`;
+            div.innerText = text;
+            chatLog.appendChild(div);
+            chatLog.scrollTop = chatLog.scrollHeight;
+            return div;
+        }
+
+        // --- Glowing Multi-Frequency Visualizer ---
+        const canvas = document.getElementById('waveCanvas');
+        const ctx = canvas.getContext('2d');
+
+        function drawWave(rms) {
+            const w = canvas.width = canvas.offsetWidth;
+            const h = canvas.height = canvas.offsetHeight;
+            ctx.clearRect(0, 0, w, h);
+            ctx.beginPath();
+            
+            const grad = ctx.createLinearGradient(0, 0, w, 0);
+            grad.addColorStop(0, '#38bdf8');
+            grad.addColorStop(0.5, '#818cf8');
+            grad.addColorStop(1, '#a78bfa');
+            
+            ctx.strokeStyle = grad;
+            ctx.lineWidth = 3;
+            
+            const amplitude = rms * h * 1.5;
+            ctx.moveTo(0, h/2);
+            
+            for(let x = 0; x < w; x += 2) {
+                // Beautiful fluid wave signature composed of multi-frequency sine oscillators
+                const y1 = Math.sin(x * 0.015 + Date.now() * 0.008) * amplitude * 0.8;
+                const y2 = Math.sin(x * 0.035 - Date.now() * 0.012) * amplitude * 0.4;
+                const y = h/2 + y1 + y2;
+                ctx.lineTo(x, y);
+            }
+            ctx.stroke();
+        }
+
+        function drawFlatLine() {
+            const w = canvas.width = canvas.offsetWidth;
+            const h = canvas.height = canvas.offsetHeight;
+            ctx.clearRect(0, 0, w, h);
+            ctx.beginPath();
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+            ctx.lineWidth = 2;
+            ctx.moveTo(0, h/2);
+            ctx.lineTo(w, h/2);
+            ctx.stroke();
+        }
+
+        // --- Profiles Dropdown Loader ---
+        async function loadAssistants() {
+            try {
+                const resp = await fetch('/api/assistants');
+                if (resp.ok) {
+                    const profiles = await resp.json();
+                    const select = document.getElementById('assistant-select');
+                    profiles.forEach(p => {
+                        const opt = document.createElement('option');
+                        opt.value = p.id;
+                        opt.textContent = p.name;
+                        select.appendChild(opt);
+                    });
+                }
+            } catch (err) {
+                console.error("Failed to load assistant profiles:", err);
+            }
+        }
+
+        document.getElementById('assistant-select').addEventListener('change', () => {
+            conversationId = null;
+            localStorage.removeItem('voice_chat_id');
+            updateConversationLabel();
+        });
+
+        // --- Event Listeners ---
+        btnMic.addEventListener('pointerdown', (e) => {
+            e.preventDefault();
+            btnMic.setPointerCapture(e.pointerId);
+            startPushToTalk();
+        });
+
+        btnMic.addEventListener('pointerup', (e) => {
+            e.preventDefault();
+            finishPushToTalk();
+        });
+
+        btnMic.addEventListener('pointercancel', () => finishPushToTalk(true));
+        btnMic.addEventListener('lostpointercapture', () => {
+            if (isRecording) finishPushToTalk();
+        });
+
+        btnMic.addEventListener('keydown', (e) => {
+            if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) {
+                e.preventDefault();
+                startPushToTalk();
+            }
+        });
+
+        btnMic.addEventListener('keyup', (e) => {
+            if (e.key === ' ' || e.key === 'Enter') {
+                e.preventDefault();
+                finishPushToTalk();
+            }
+        });
+
+        btnSend.onclick = sendTextMsg;
+        
+        textInput.onkeydown = (e) => {
+            if (e.key === 'Enter') {
+                sendTextMsg();
+            }
+        };
+
+        // --- Initialization ---
+        setOrbState('connecting');
+        connect();
+        loadAssistants();
+        drawFlatLine();
+    </script>
+</body>
+</html>

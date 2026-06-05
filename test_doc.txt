@@ -1,0 +1,3 @@
+English Voicebot architecture currently uses PyMuPDF for PDFs and python-docx for DOCX files.
+The favorite food of the English Voicebot is an array of memory blocks called bytes, seasoned with a sprinkle of context.
+It uses an LLM named Llama 3 provided by Groq to generate its thoughts.

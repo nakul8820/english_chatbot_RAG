@@ -1,0 +1,98 @@
+# config.yaml
+# ─────────────────────────────────────────────────────────────────────────────
+# Streamlined config.yaml for English-Only Voicebot using Whisper-CPP and Piper
+# ─────────────────────────────────────────────────────────────────────────────
+
+admin:
+  password: 123456
+  username: admin
+
+# ── Voice modulation (applied after TTS synthesis if active) ──────────────────
+modulation:
+  active_preset: friendly
+  bass: 0
+  denoise: true
+  expressiveness: 7
+  normalize: true
+  pitch_semitones: 1
+  reverb: false
+  speed_model: 1.1
+  speed_post: 1.1
+  treble: 1
+  volume_gain: 1.33
+
+  presets:
+    custom:
+      bass: 0
+      denoise: true
+      expressiveness: 9
+      normalize: true
+      pitch_semitones: 0
+      reverb: false
+      speed_model: 1.4
+      speed_post: 1.4
+      treble: 0
+      volume_gain: 2.0
+    deep:
+      bass: 3
+      denoise: true
+      expressiveness: 4
+      normalize: true
+      pitch_semitones: -4
+      reverb: false
+      speed_model: 0.9
+      speed_post: 0.9
+      treble: -2
+      volume_gain: 1.1
+    formal:
+      bass: 1
+      denoise: true
+      expressiveness: 3
+      normalize: true
+      pitch_semitones: -1
+      reverb: false
+      speed_model: 0.9
+      speed_post: 0.95
+      treble: -1
+      volume_gain: 1.0
+    friendly:
+      bass: 0
+      denoise: true
+      expressiveness: 7
+      normalize: true
+      pitch_semitones: 1
+      reverb: false
+      speed_model: 1.1
+      speed_post: 1.05
+      treble: 1
+      volume_gain: 1.0
+    natural:
+      bass: 0
+      denoise: true
+      expressiveness: 5
+      normalize: true
+      pitch_semitones: 0
+      reverb: false
+      speed_model: 1.0
+      speed_post: 1.0
+      treble: 0
+      volume_gain: 1.0
+
+# ── STT (Speech to Text) ─────────────────────────────────────────────────────
+stt:
+  provider: whisper_cpp
+  model_size: medium
+  language: en
+  compute_type: int8
+  device: mps  # Note: whisper_cpp inherently uses Metal (MPS equivalent) automatically on Mac.
+
+# ── TTS (Text to Speech) ─────────────────────────────────────────────────────
+# Install Chatterbox-Turbo: pip install chatterbox-tts
+tts:
+  provider: pocket_tts
+  device: cpu  # mps causes exit code 133 (Trace/BPT trap) with pocket-tts
+  language: english
+
+rag:
+  classifier:
+    enabled: true
