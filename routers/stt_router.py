@@ -1,6 +1,7 @@
+import asyncio
+
 # FastAPI route for speech-to-text
 # exposes post / transcribe - accepts audio file, returns text
-
 from fastapi import APIRouter, UploadFile, File, HTTPException
 from fastapi.responses import JSONResponse
 from core.base_stt import BaseSTTProvider
@@ -59,7 +60,7 @@ async def transcribe(audio: UploadFile = File(...)):
     start = time.perf_counter()
 
     with Stats.track("stt", text_length=len(audio_bytes)):
-        result = _provider.transcribe(audio_bytes)
+        result = await asyncio.to_thread(_provider.transcribe, audio_bytes)
         # result = {"text": "...", "language": "hi"}
 
     latency_ms = round((time.perf_counter() - start) * 1000, 2)

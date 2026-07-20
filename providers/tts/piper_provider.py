@@ -8,13 +8,27 @@ import io
 import os
 import wave
 import numpy as np
+from typing import Optional
 from core.base_tts import BaseTTSProvider
 
 class PiperProvider(BaseTTSProvider):
     def __init__(self, cfg: dict):
         self.device = cfg.get("device", "cpu")
-        self.model_path = cfg.get("piper_model", "models/tts/en_US-lessac-medium.onnx")
+        self.model_path = cfg.get("piper_model", "models/tts/en_US-hfc_female-medium.onnx")
         self.voice = None
+
+    def _resolve_model_path(self) -> Optional[str]:
+        """Resolve the configured model path, with a fallback search under models/."""
+        if os.path.exists(self.model_path):
+            return self.model_path
+
+        target_name = os.path.basename(self.model_path)
+        search_roots = ("models", ".")
+        for root in search_roots:
+            for dirpath, _, filenames in os.walk(root):
+                if target_name in filenames:
+                    return os.path.join(dirpath, target_name)
+        return None
 
     def load(self) -> None:
         """Load Piper model."""
@@ -24,13 +38,15 @@ class PiperProvider(BaseTTSProvider):
             print("[Piper] Error: piper-tts not installed. Run 'pip install piper-tts'")
             return
 
-        if not os.path.exists(self.model_path):
+        resolved_model_path = self._resolve_model_path()
+        if not resolved_model_path:
             print(f"[Piper] Model file not found at {self.model_path}")
             print(f"[Piper] Please download your chosen model and place it at {self.model_path}")
             return
 
+        self.model_path = resolved_model_path
         self.voice = PiperVoice.load(self.model_path)
-        print("[Piper] Model loaded successfully.")
+        print(f"[Piper] Model loaded successfully from {self.model_path}.")
 
     def synthesize(self, text: str, voice_id: str = "default") -> bytes:
         """Synthesize text using Piper."""

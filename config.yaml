@@ -89,9 +89,10 @@ stt:
 # ── TTS (Text to Speech) ─────────────────────────────────────────────────────
 # Install Chatterbox-Turbo: pip install chatterbox-tts
 tts:
-  provider: pocket_tts
-  device: cpu  # mps causes exit code 133 (Trace/BPT trap) with pocket-tts
+  provider: piper
+  device: mps  # mps causes exit code 133 (Trace/BPT trap) with pocket-tts
   language: english
+  piper_model: models/tts/en_US-hfc_female-medium.onnx
 
 rag:
   classifier:

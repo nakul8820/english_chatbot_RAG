@@ -1,4 +1,5 @@
 import json
+from uuid import UUID
 from collections import Counter
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -129,26 +130,18 @@ async def get_complaints_with_history(db: AsyncSession = Depends(get_session)):
     res = await db.execute(query)
     logs = res.scalars().all()
     
-    result = []
-    for log in logs:
-        conv_query = select(Message).where(Message.conversation_id == log.conversation_id).order_by(Message.seq)
-        conv_res = await db.execute(conv_query)
-        messages = conv_res.scalars().all()
-        
-        result.append({
+    return [
+        {
             "log_id": str(log.id),
             "conversation_id": str(log.conversation_id),
             "user_message": log.user_message,
             "bot_response": log.bot_response,
             "intent_category": log.intent_category,
+            "is_complaint": log.is_complaint,
             "created_at": log.created_at.isoformat(),
-            "conversation": [
-                {"role": m.role, "content": m.content, "seq": m.seq}
-                for m in messages
-            ]
-        })
-    
-    return result
+        }
+        for log in logs
+    ]
 
 
 @router.get("/inquiries-with-history")
@@ -160,29 +153,38 @@ async def get_inquiries_with_history(db: AsyncSession = Depends(get_session)):
     res = await db.execute(query)
     logs = res.scalars().all()
     
-    result = []
-    for log in logs:
-        conv_query = select(Message).where(Message.conversation_id == log.conversation_id).order_by(Message.seq)
-        conv_res = await db.execute(conv_query)
-        messages = conv_res.scalars().all()
-        
-        products = json.loads(log.products_inquired or "[]")
-        
-        result.append({
+    return [
+        {
             "log_id": str(log.id),
             "conversation_id": str(log.conversation_id),
             "user_message": log.user_message,
             "bot_response": log.bot_response,
             "intent_category": log.intent_category,
-            "products_inquired": products,
+            "is_complaint": log.is_complaint,
+            "products_inquired": json.loads(log.products_inquired or "[]"),
             "created_at": log.created_at.isoformat(),
-            "conversation": [
-                {"role": m.role, "content": m.content, "seq": m.seq}
-                for m in messages
-            ]
-        })
-    
-    return result
+        }
+        for log in logs
+    ]
+
+
+@router.get("/conversation/{conversation_id}/messages")
+async def get_conversation_messages(
+    conversation_id: UUID,
+    db: AsyncSession = Depends(get_session),
+):
+    """Fetch messages for a single conversation — called lazily when user clicks View."""
+    query = (
+        select(Message)
+        .where(Message.conversation_id == conversation_id)
+        .order_by(Message.seq)
+    )
+    res = await db.execute(query)
+    messages = res.scalars().all()
+    return [
+        {"role": m.role, "content": m.content, "seq": m.seq}
+        for m in messages
+    ]
 
 
 @router.get("/timeline")

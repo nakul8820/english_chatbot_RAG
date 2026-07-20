@@ -53,11 +53,37 @@
             box-shadow: 0 2px 8px rgba(0,0,0,0.1);
         }
 
+        .stat-card {
+            border: 1px solid transparent;
+            cursor: pointer;
+            min-height: 132px;
+            transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+        }
+
+        .stat-card:hover,
+        .stat-card.active {
+            border-color: #007bff;
+            box-shadow: 0 6px 18px rgba(0, 123, 255, 0.16);
+            transform: translateY(-2px);
+        }
+
+        .stat-card:focus-visible {
+            outline: 3px solid rgba(0, 123, 255, 0.3);
+            outline-offset: 3px;
+        }
+
         .stat-value {
             font-size: 32px;
             font-weight: bold;
             color: #007bff;
             margin: 10px 0;
+        }
+
+        .stat-subvalue {
+            color: #666;
+            font-size: 14px;
+            line-height: 1.4;
+            margin-top: 6px;
         }
 
         .stat-label {
@@ -73,40 +99,17 @@
             margin-bottom: 20px;
         }
 
-        .tabs {
-            display: flex;
-            gap: 0;
-            margin-bottom: 20px;
-            border-bottom: 1px solid #ddd;
-        }
-
-        .tab-button {
-            padding: 12px 24px;
-            background: white;
-            border: none;
-            cursor: pointer;
-            font-size: 14px;
-            font-weight: 500;
-            color: #666;
-            border-bottom: 3px solid transparent;
-            transition: all 0.3s ease;
-        }
-
-        .tab-button.active {
-            color: #007bff;
-            border-bottom-color: #007bff;
-        }
-
-        .tab-button:hover {
-            color: #0056b3;
-        }
-
-        .tab-content {
+        .detail-panel {
             display: none;
+            margin-top: 30px;
         }
 
-        .tab-content.active {
+        .detail-panel.active {
             display: block;
+        }
+
+        .detail-panel h2 {
+            margin-top: 0;
         }
 
         .interaction-item {
@@ -269,26 +272,6 @@
             background: #444;
         }
 
-        .view-chat-btn {
-            background: #28a745;
-            color: white;
-            border: none;
-            padding: 6px 12px;
-            border-radius: 4px;
-            cursor: pointer;
-            font-size: 12px;
-            font-weight: 600;
-            transition: background 0.3s ease;
-            text-decoration: none;
-            display: inline-block;
-        }
-
-        .view-chat-btn:hover {
-            background: #218838;
-            text-decoration: none;
-            color: white;
-        }
-
         .loading {
             text-align: center;
             padding: 40px;
@@ -309,6 +292,44 @@
             0% { transform: rotate(0deg); }
             100% { transform: rotate(360deg); }
         }
+
+        .chart-type-btn {
+            padding: 8px 18px;
+            background: #f0f0f0;
+            border: 2px solid #ddd;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 14px;
+            font-weight: 600;
+            color: #555;
+            transition: all 0.25s ease;
+        }
+
+        .chart-type-btn:hover {
+            background: #e0e7ff;
+            border-color: #007bff;
+            color: #007bff;
+        }
+
+        .chart-type-btn.active {
+            background: #007bff;
+            border-color: #007bff;
+            color: white;
+        }
+
+        @media (max-width: 720px) {
+            body {
+                padding: 14px;
+            }
+
+            .dashboard-grid {
+                grid-template-columns: 1fr;
+            }
+
+            .interaction-header {
+                flex-direction: column;
+            }
+        }
     </style>
 </head>
 <body>
@@ -316,78 +337,132 @@
         <h1>📊 Advanced Analytics Dashboard</h1>
 
         <div class="dashboard-grid" id="statsGrid">
-            <div class="card">
+            <div class="card stat-card" role="button" tabindex="0" onclick="showOverview()" onkeydown="handleCardKey(event, showOverview)">
                 <div class="stat-label">Total Interactions</div>
                 <div class="stat-value" id="totalInteractions">-</div>
+                <div class="stat-subvalue">Overview chart</div>
             </div>
-            <div class="card">
+            <div class="card stat-card" role="button" tabindex="0" onclick="showConversations()" onkeydown="handleCardKey(event, showConversations)">
                 <div class="stat-label">Total Conversations</div>
                 <div class="stat-value" id="totalConversations">-</div>
+                <div class="stat-subvalue">Click to read all chats</div>
             </div>
-            <div class="card">
-                <div class="stat-label">Total Complaints</div>
+            <div class="card stat-card" role="button" tabindex="0" onclick="showComplaints()" onkeydown="handleCardKey(event, showComplaints)">
+                <div class="stat-label">Total Complaints / Complaint Rate</div>
                 <div class="stat-value" id="totalComplaints">-</div>
+                <div class="stat-subvalue">Rate: <strong id="complaintRate">-</strong></div>
             </div>
-            <div class="card">
-                <div class="stat-label">Complaint Rate</div>
-                <div class="stat-value" id="complaintRate">-</div>
+            <div class="card stat-card" role="button" tabindex="0" onclick="showInquiries()" onkeydown="handleCardKey(event, showInquiries)">
+                <div class="stat-label">Inquiries and Appointments</div>
+                <div class="stat-value" id="inquiriesAppointments">-</div>
+                <div class="stat-subvalue">Click to review requests</div>
             </div>
         </div>
 
         <div class="card">
-            <h2>📈 Interaction Timeline</h2>
+            <h2>📈 Interaction Breakdown</h2>
+            <div style="margin-bottom: 15px; display: flex; gap: 8px; flex-wrap: wrap;">
+                <button class="chart-type-btn active" id="btnBar" onclick="updateChartType('bar')">
+                    📊 Bar Chart
+                </button>
+                <button class="chart-type-btn" id="btnPie" onclick="updateChartType('pie')">
+                    🥧 Pie Chart
+                </button>
+                <div style="border-left: 2px solid #ddd; margin: 0 4px;"></div>
+                <button class="chart-type-btn" id="btnTimeline" onclick="updateChartType('timeline')">
+                    📅 Timeline
+                </button>
+            </div>
             <div class="chart-container">
                 <canvas id="timelineChart"></canvas>
             </div>
         </div>
 
-        <h2>🔍 Detailed Interactions</h2>
-        <div class="tabs">
-            <button class="tab-button active" onclick="switchTab('complaints')">Complaints</button>
-            <button class="tab-button" onclick="switchTab('inquiries')">Inquiries & Appointments</button>
-        </div>
-
-        <div id="complaints" class="tab-content active">
-            <div id="complaintsContainer" class="loading">
-                <div class="spinner"></div>
-                <p>Loading complaints...</p>
-            </div>
-        </div>
-
-        <div id="inquiries" class="tab-content">
-            <div id="inquiriesContainer" class="loading">
-                <div class="spinner"></div>
-                <p>Loading inquiries...</p>
-            </div>
+        <div class="card detail-panel" id="detailPanel">
+            <h2 id="detailTitle">Details</h2>
+            <div id="detailContainer"></div>
         </div>
     </div>
 
     <script>
         let timelineChart = null;
-        let expandedItems = new Set();
+        let currentChartType = 'bar';
+        let cachedTimelineData = null;
 
         async function loadData() {
             try {
                 // Load summary stats
                 const insightsRes = await fetch('/api/analytics/insights');
                 const insights = await insightsRes.json();
+                const intentBreakdown = insights.intent_breakdown || {};
+                const inquiriesAppointments =
+                    (intentBreakdown.Inquiry || 0) +
+                    (intentBreakdown.Appointment || 0);
                 
                 document.getElementById('totalInteractions').textContent = insights.total_interactions || 0;
                 document.getElementById('totalConversations').textContent = insights.total_conversations || 0;
                 document.getElementById('totalComplaints').textContent = insights.total_complaints || 0;
                 document.getElementById('complaintRate').textContent = ((insights.complaint_rate || 0) * 100).toFixed(1) + '%';
+                document.getElementById('inquiriesAppointments').textContent = inquiriesAppointments;
 
                 // Load timeline data
                 await loadTimeline();
-
-                // Load complaints
-                await loadComplaints();
-
-                // Load inquiries
-                await loadInquiries();
             } catch (error) {
                 console.error('Error loading data:', error);
             }
+        }
+
+        function handleCardKey(event, action) {
+            if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                action();
+            }
+        }
+
+        function setActiveCard(index) {
+            document.querySelectorAll('.stat-card').forEach((card, cardIndex) => {
+                card.classList.toggle('active', cardIndex === index);
+            });
+        }
+
+        function setDetailLoading(title, message) {
+            const panel = document.getElementById('detailPanel');
+            const titleEl = document.getElementById('detailTitle');
+            const container = document.getElementById('detailContainer');
+
+            titleEl.textContent = title;
+            container.innerHTML = `
+                <div class="loading">
+                    <div class="spinner"></div>
+                    <p>${message}</p>
+                </div>
+            `;
+            panel.classList.add('active');
+            panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+
+        function showOverview() {
+            setActiveCard(0);
+            document.getElementById('detailPanel').classList.remove('active');
+            document.querySelector('.chart-container').scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+
+        async function showConversations() {
+            setActiveCard(1);
+            setDetailLoading('All Conversations', 'Loading conversations...');
+            await loadConversations();
+        }
+
+        async function showComplaints() {
+            setActiveCard(2);
+            setDetailLoading('Complaints', 'Loading complaints...');
+            await loadComplaints();
+        }
+
+        async function showInquiries() {
+            setActiveCard(3);
+            setDetailLoading('Inquiries and Appointments', 'Loading inquiries and appointments...');
+            await loadInquiries();
         }
 
         async function loadTimeline() {
@@ -399,76 +474,199 @@
                     return;
                 }
 
-                const timelineData = data.data;
-                const dates = timelineData.map(d => d.date);
-                const complaints = timelineData.map(d => d.complaints);
-                const inquiries = timelineData.map(d => d.inquiries);
-                const appointments = timelineData.map(d => d.appointments);
+                cachedTimelineData = data.data;
+                renderChart(currentChartType);
+            } catch (error) {
+                console.error('Error loading timeline:', error);
+            }
+        }
 
-                const ctx = document.getElementById('timelineChart').getContext('2d');
-                if (timelineChart) {
-                    timelineChart.destroy();
-                }
+        function updateChartType(type) {
+            currentChartType = type;
 
-                timelineChart = new Chart(ctx, {
-                    type: 'line',
-                    data: {
-                        labels: dates,
-                        datasets: [
-                            {
-                                label: 'Complaints',
-                                data: complaints,
-                                borderColor: '#dc3545',
-                                backgroundColor: 'rgba(220, 53, 69, 0.1)',
-                                tension: 0.4,
-                                fill: true,
-                                pointRadius: 5,
-                                pointBackgroundColor: '#dc3545'
-                            },
-                            {
-                                label: 'Inquiries',
-                                data: inquiries,
-                                borderColor: '#28a745',
-                                backgroundColor: 'rgba(40, 167, 69, 0.1)',
-                                tension: 0.4,
-                                fill: true,
-                                pointRadius: 5,
-                                pointBackgroundColor: '#28a745'
-                            },
-                            {
-                                label: 'Appointments',
-                                data: appointments,
-                                borderColor: '#007bff',
-                                backgroundColor: 'rgba(0, 123, 255, 0.1)',
-                                tension: 0.4,
-                                fill: true,
-                                pointRadius: 5,
-                                pointBackgroundColor: '#007bff'
-                            }
-                        ]
+            // Update button active states
+            document.querySelectorAll('.chart-type-btn').forEach(btn => btn.classList.remove('active'));
+            if (type === 'bar') document.getElementById('btnBar').classList.add('active');
+            else if (type === 'pie') document.getElementById('btnPie').classList.add('active');
+            else if (type === 'timeline') document.getElementById('btnTimeline').classList.add('active');
+
+            if (cachedTimelineData) {
+                renderChart(type);
+            }
+        }
+
+        function renderChart(type) {
+            const ctx = document.getElementById('timelineChart').getContext('2d');
+            if (timelineChart) {
+                timelineChart.destroy();
+            }
+
+            if (type === 'pie') {
+                renderOverallPieChart(ctx);
+            } else if (type === 'timeline') {
+                renderTimelineBarChart(ctx);
+            } else {
+                renderOverallBarChart(ctx);
+            }
+        }
+
+        // ── Overall Bar Chart (aggregated totals, NOT per-date) ──
+        function renderOverallBarChart(ctx) {
+            let totalComplaints = 0, totalInquiries = 0, totalAppointments = 0;
+            cachedTimelineData.forEach(d => {
+                totalComplaints += d.complaints;
+                totalInquiries += d.inquiries;
+                totalAppointments += d.appointments;
+            });
+
+            timelineChart = new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: ['Complaints', 'Inquiries', 'Appointments'],
+                    datasets: [{
+                        label: 'Total Count',
+                        data: [totalComplaints, totalInquiries, totalAppointments],
+                        backgroundColor: [
+                            'rgba(220, 53, 69, 0.75)',
+                            'rgba(40, 167, 69, 0.75)',
+                            'rgba(0, 123, 255, 0.75)'
+                        ],
+                        borderColor: ['#dc3545', '#28a745', '#007bff'],
+                        borderWidth: 1,
+                        borderRadius: 6,
+                        barPercentage: 0.5
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { display: false },
+                        title: {
+                            display: true,
+                            text: 'Overall Interaction Totals',
+                            font: { size: 16, weight: '600' },
+                            padding: { bottom: 16 }
+                        }
                     },
-                    options: {
-                        responsive: true,
-                        maintainAspectRatio: false,
-                        plugins: {
-                            legend: {
-                                display: true,
-                                position: 'top'
-                            }
+                    scales: {
+                        y: {
+                            beginAtZero: true,
+                            ticks: { stepSize: 1 }
+                        }
+                    }
+                }
+            });
+        }
+
+        // ── Overall Pie Chart (aggregated totals) ──
+        function renderOverallPieChart(ctx) {
+            let totalComplaints = 0, totalInquiries = 0, totalAppointments = 0;
+            cachedTimelineData.forEach(d => {
+                totalComplaints += d.complaints;
+                totalInquiries += d.inquiries;
+                totalAppointments += d.appointments;
+            });
+
+            timelineChart = new Chart(ctx, {
+                type: 'pie',
+                data: {
+                    labels: ['Complaints', 'Inquiries', 'Appointments'],
+                    datasets: [{
+                        data: [totalComplaints, totalInquiries, totalAppointments],
+                        backgroundColor: [
+                            'rgba(220, 53, 69, 0.8)',
+                            'rgba(40, 167, 69, 0.8)',
+                            'rgba(0, 123, 255, 0.8)'
+                        ],
+                        borderColor: ['#dc3545', '#28a745', '#007bff'],
+                        borderWidth: 2,
+                        hoverOffset: 12
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { display: true, position: 'top' },
+                        title: {
+                            display: true,
+                            text: 'Overall Interaction Distribution',
+                            font: { size: 16, weight: '600' },
+                            padding: { bottom: 16 }
                         },
-                        scales: {
-                            y: {
-                                beginAtZero: true,
-                                ticks: {
-                                    stepSize: 1
+                        tooltip: {
+                            callbacks: {
+                                label: function(context) {
+                                    const total = context.dataset.data.reduce((a, b) => a + b, 0);
+                                    const pct = total > 0 ? ((context.raw / total) * 100).toFixed(1) : 0;
+                                    return `${context.label}: ${context.raw} (${pct}%)`;
                                 }
                             }
                         }
                     }
-                });
-            } catch (error) {
-                console.error('Error loading timeline:', error);
-            }
+                }
+            });
+        }
+
+        // ── Timeline Bar Chart (per-date breakdown) ──
+        function renderTimelineBarChart(ctx) {
+            const dates = cachedTimelineData.map(d => d.date);
+            const complaints = cachedTimelineData.map(d => d.complaints);
+            const inquiries = cachedTimelineData.map(d => d.inquiries);
+            const appointments = cachedTimelineData.map(d => d.appointments);
+
+            timelineChart = new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: dates,
+                    datasets: [
+                        {
+                            label: 'Complaints',
+                            data: complaints,
+                            backgroundColor: 'rgba(220, 53, 69, 0.75)',
+                            borderColor: '#dc3545',
+                            borderWidth: 1,
+                            borderRadius: 4
+                        },
+                        {
+                            label: 'Inquiries',
+                            data: inquiries,
+                            backgroundColor: 'rgba(40, 167, 69, 0.75)',
+                            borderColor: '#28a745',
+                            borderWidth: 1,
+                            borderRadius: 4
+                        },
+                        {
+                            label: 'Appointments',
+                            data: appointments,
+                            backgroundColor: 'rgba(0, 123, 255, 0.75)',
+                            borderColor: '#007bff',
+                            borderWidth: 1,
+                            borderRadius: 4
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { display: true, position: 'top' },
+                        title: {
+                            display: true,
+                            text: 'Daily Interaction Timeline',
+                            font: { size: 16, weight: '600' },
+                            padding: { bottom: 16 }
+                        }
+                    },
+                    scales: {
+                        y: {
+                            beginAtZero: true,
+                            ticks: { stepSize: 1 }
+                        }
+                    }
+                }
+            });
         }
 
         async function loadComplaints() {
@@ -476,7 +674,7 @@
                 const res = await fetch('/api/analytics/complaints-with-history');
                 const complaints = await res.json();
                 
-                const container = document.getElementById('complaintsContainer');
+                const container = document.getElementById('detailContainer');
                 
                 if (!complaints || complaints.length === 0) {
                     container.innerHTML = '<div class="no-data">No complaints recorded yet.</div>';
@@ -486,7 +684,7 @@
                 container.innerHTML = complaints.map((item, idx) => renderInteractionItem(item, `complaint-${idx}`)).join('');
             } catch (error) {
                 console.error('Error loading complaints:', error);
-                document.getElementById('complaintsContainer').innerHTML = '<div class="no-data">Error loading complaints.</div>';
+                document.getElementById('detailContainer').innerHTML = '<div class="no-data">Error loading complaints.</div>';
             }
         }
 
@@ -495,22 +693,39 @@
                 const res = await fetch('/api/analytics/inquiries-with-history');
                 const inquiries = await res.json();
                 
-                const container = document.getElementById('inquiriesContainer');
+                const container = document.getElementById('detailContainer');
                 
                 if (!inquiries || inquiries.length === 0) {
-                    container.innerHTML = '<div class="no-data">No inquiries recorded yet.</div>';
+                    container.innerHTML = '<div class="no-data">No inquiries or appointments recorded yet.</div>';
                     return;
                 }
 
                 container.innerHTML = inquiries.map((item, idx) => renderInteractionItem(item, `inquiry-${idx}`)).join('');
             } catch (error) {
                 console.error('Error loading inquiries:', error);
-                document.getElementById('inquiriesContainer').innerHTML = '<div class="no-data">Error loading inquiries.</div>';
+                document.getElementById('detailContainer').innerHTML = '<div class="no-data">Error loading inquiries and appointments.</div>';
+            }
+        }
+
+        async function loadConversations() {
+            try {
+                const res = await fetch('/api/conversations');
+                const conversations = await res.json();
+                const container = document.getElementById('detailContainer');
+
+                if (!conversations || conversations.length === 0) {
+                    container.innerHTML = '<div class="no-data">No conversations found.</div>';
+                    return;
+                }
+
+                container.innerHTML = conversations.map((item, idx) => renderConversationItem(item, `conversation-${idx}`)).join('');
+            } catch (error) {
+                console.error('Error loading conversations:', error);
+                document.getElementById('detailContainer').innerHTML = '<div class="no-data">Error loading conversations.</div>';
             }
         }
 
         function renderInteractionItem(item, itemId) {
-            const isExpanded = expandedItems.has(itemId);
             const date = new Date(item.created_at).toLocaleDateString('en-US', {
                 month: 'short',
                 day: 'numeric',
@@ -518,11 +733,15 @@
                 minute: '2-digit'
             });
 
-            const badge = item.intent_category === 'Complaint' 
+            const intentBadge = item.intent_category === 'Complaint'
                 ? `<span class="badge badge-complaint">⚠️ Complaint</span>`
                 : item.intent_category === 'Appointment'
                 ? `<span class="badge badge-appointment">📅 Appointment</span>`
                 : `<span class="badge badge-inquiry">💬 Inquiry</span>`;
+            const complaintBadge = item.is_complaint && item.intent_category !== 'Complaint'
+                ? `<span class="badge badge-complaint">⚠️ Complaint</span>`
+                : '';
+            const badge = intentBadge + complaintBadge;
 
             let productsHtml = '';
             if (item.products_inquired && item.products_inquired.length > 0) {
@@ -533,22 +752,10 @@
                 `;
             }
 
-            let conversationHtml = '';
-            if (isExpanded && item.conversation) {
-                conversationHtml = `
-                    <div class="conversation-expanded">
-                        ${item.conversation.map(turn => `
-                            <div class="conversation-turn ${turn.role.toLowerCase()}">
-                                <div class="turn-role">${turn.role}</div>
-                                <div class="turn-content">${escapeHtml(turn.content)}</div>
-                            </div>
-                        `).join('')}
-                    </div>
-                `;
-            }
+
 
             return `
-                <div class="interaction-item ${isExpanded ? 'expanded' : ''}" id="${itemId}">
+                <div class="interaction-item" id="${itemId}">
                     <div class="interaction-header">
                         <div class="interaction-message">
                             <div>${badge}</div>
@@ -560,50 +767,87 @@
                             ${productsHtml}
                         </div>
                         <div style="display: flex; gap: 8px; flex-direction: column;">
-                            <a href="/static/chat_history.html?conv_id=${item.conversation_id}" class="view-chat-btn" target="_blank">
-                                🗨️ View Chat
-                            </a>
-                            <button class="expand-btn ${isExpanded ? 'collapse' : ''}" onclick="toggleExpand('${itemId}')">
-                                ${isExpanded ? '▼ Hide' : '▶ View'}
+                            <button class="expand-btn" onclick="toggleExpand('${itemId}', '${item.conversation_id}')">
+                                ▶ View Chat
                             </button>
                         </div>
                     </div>
-                    ${conversationHtml}
                 </div>
             `;
         }
 
-        function toggleExpand(itemId) {
-            if (expandedItems.has(itemId)) {
-                expandedItems.delete(itemId);
-            } else {
-                expandedItems.add(itemId);
-            }
-            
-            // Re-render the item (simplified - just toggle display)
-            const item = document.getElementById(itemId);
-            const conversationDiv = item.querySelector('.conversation-expanded');
-            const btn = item.querySelector('.expand-btn');
-            
-            if (conversationDiv) {
-                conversationDiv.style.display = conversationDiv.style.display === 'none' ? 'block' : 'none';
-                btn.textContent = conversationDiv.style.display === 'none' ? '▶ View' : '▼ Hide';
-                btn.classList.toggle('collapse');
-            }
+        function renderConversationItem(item, itemId) {
+            const date = new Date(item.created_at).toLocaleDateString('en-US', {
+                month: 'short',
+                day: 'numeric',
+                hour: '2-digit',
+                minute: '2-digit'
+            });
+            const title = item.title || 'Chat';
+            const messageCount = item.message_count || 0;
+
+            return `
+                <div class="interaction-item" id="${itemId}">
+                    <div class="interaction-header">
+                        <div class="interaction-message">
+                            <div><span class="badge badge-inquiry">💬 Conversation</span></div>
+                            <div class="interaction-message-text">${escapeHtml(title)}</div>
+                            <div class="interaction-meta">
+                                <span>📅 ${date}</span>
+                                <span>🆔 ${item.id.substring(0, 8)}...</span>
+                                <span>Messages: ${messageCount}</span>
+                            </div>
+                        </div>
+                        <div style="display: flex; gap: 8px; flex-direction: column;">
+                            <button class="expand-btn" onclick="toggleExpand('${itemId}', '${item.id}')">
+                                ▶ View Chat
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            `;
         }
 
-        function switchTab(tabName) {
-            // Hide all tabs
-            document.querySelectorAll('.tab-content').forEach(tab => {
-                tab.classList.remove('active');
-            });
-            document.querySelectorAll('.tab-button').forEach(btn => {
-                btn.classList.remove('active');
-            });
+        async function toggleExpand(itemId, conversationId) {
+            const item = document.getElementById(itemId);
+            const existingConv = item.querySelector('.conversation-expanded');
+            const btn = item.querySelector('.expand-btn');
 
-            // Show selected tab
-            document.getElementById(tabName).classList.add('active');
-            event.target.classList.add('active');
+            if (existingConv) {
+                // Already loaded — just toggle visibility
+                const isHidden = existingConv.style.display === 'none';
+                existingConv.style.display = isHidden ? 'block' : 'none';
+                btn.textContent = isHidden ? '▼ Hide Chat' : '▶ View Chat';
+                btn.classList.toggle('collapse', isHidden);
+                return;
+            }
+
+            // First open — fetch from DB now
+            btn.textContent = '⏳ Loading...';
+            btn.disabled = true;
+            try {
+                const res = await fetch(`/api/analytics/conversation/${conversationId}/messages`);
+                const messages = await res.json();
+
+                const convDiv = document.createElement('div');
+                convDiv.className = 'conversation-expanded';
+                convDiv.innerHTML = `
+                    ${messages.map(turn => `
+                        <div class="conversation-turn ${turn.role.toLowerCase()}">
+                            <div class="turn-role">${turn.role}</div>
+                            <div class="turn-content">${escapeHtml(turn.content)}</div>
+                        </div>
+                    `).join('')}
+                `;
+                item.appendChild(convDiv);
+                btn.textContent = '▼ Hide Chat';
+                btn.classList.add('collapse');
+            } catch (e) {
+                btn.textContent = '▶ View Chat';
+                console.error('Failed to load conversation:', e);
+            } finally {
+                btn.disabled = false;
+            }
         }
 
         function escapeHtml(text) {

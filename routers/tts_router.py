@@ -9,6 +9,8 @@
 # Everything else identical to original.
 # ─────────────────────────────────────────────────────────────
 
+import asyncio
+import logging
 import time
 import yaml
 from fastapi import APIRouter, HTTPException, Depends, File, UploadFile
@@ -30,6 +32,7 @@ security = HTTPBasic()
 # Good enough for a local laptop tool — no tokens needed.
 
 _provider: BaseTTSProvider = None
+logger = logging.getLogger(__name__)
 
 
 def init(provider: BaseTTSProvider) -> None:
@@ -120,13 +123,18 @@ async def synthesize(req: SynthesizeRequest):
 
     with Stats.track("tts", text_length=len(req.text)):
         # Step 1: Generate raw audio from the TTS model
-        audio_bytes = _provider.synthesize(req.text)
+        audio_bytes = await asyncio.to_thread(_provider.synthesize, req.text)
 
         # Step 2: Apply modulation (Layer 2)
         # Modulation removed per user request; audio_bytes remains unchanged
 
     latency_ms = round((time.perf_counter() - start) * 1000, 2)
-    print(f"[TTS] {len(req.text)} chars in {latency_ms}ms")
+    logger.info(
+        "[LATENCY] tts_synthesize_ms=%.2f chars=%d voice_id=%s endpoint=/api/synthesize",
+        latency_ms,
+        len(req.text),
+        req.voice_id,
+    )
 
     return Response(
         content=audio_bytes,
@@ -221,8 +229,15 @@ async def preview_voice(
     if not req.text.strip():
         raise HTTPException(status_code=400, detail="Preview text cannot be empty.")
 
+    start = time.perf_counter()
     # Reuse the exact same pipeline as the user endpoint
-    audio_bytes = _provider.synthesize(req.text)
+    audio_bytes = await asyncio.to_thread(_provider.synthesize, req.text)
+    latency_ms = round((time.perf_counter() - start) * 1000, 2)
+    logger.info(
+        "[LATENCY] tts_preview_ms=%.2f chars=%d endpoint=/api/admin/preview",
+        latency_ms,
+        len(req.text),
+    )
 
     return Response(
         content=audio_bytes,

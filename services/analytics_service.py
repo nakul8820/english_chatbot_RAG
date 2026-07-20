@@ -1,6 +1,7 @@
 import re
 import json
 import uuid
+import asyncio
 import logging
 from typing import Optional
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -40,29 +41,84 @@ def extract_product_mentions(user_message: str) -> list[str]:
 
     return list(set(found_products))
 
+
+def build_classification_context(recent_messages: list[dict], *, max_turns: int = 4) -> str:
+    """Condense recent conversation turns so classifiers can interpret short replies.
+
+    This helps cases like "yes", "no", or "sure" where the intended meaning
+    depends on the assistant's latest question or suggested follow-up.
+    """
+    if not recent_messages:
+        return ""
+
+    trimmed = recent_messages[-max_turns * 2 :]
+    lines: list[str] = []
+    for message in trimmed:
+        role = (message.get("role") or "").strip().lower()
+        content = (message.get("content") or "").strip()
+        if not content:
+            continue
+        label = "Assistant" if role == "assistant" else "User" if role == "user" else role.title() or "Message"
+        lines.append(f"{label}: {content}")
+
+    return "\n".join(lines)
+
+
+async def classify_interaction(
+    user_message: str,
+    llm_provider: Optional[GroqLLMProvider] = None,
+    *,
+    context: str = "",
+) -> dict:
+    """Run LLM classification (intent + complaint detection) without touching the DB.
+
+    Safe to call as an ``asyncio.Task`` background job.  Both classification
+    sub-calls are fired in parallel via ``asyncio.gather`` for speed.
+
+    Returns:
+        {"intent_category": str, "is_complaint": bool}
+    """
+    if llm_provider is None:
+        return {"intent_category": "General", "is_complaint": False}
+
+    try:
+        # Fire both classifiers in parallel
+        intent_coro = llm_provider.classify_user_intent(user_message, context=context)
+        complaint_coro = llm_provider.detect_complaint(user_message, context=context)
+        intent_category, has_complaint = await asyncio.gather(
+            intent_coro, complaint_coro
+        )
+
+        if intent_category not in {"Inquiry", "Complaint", "Appointment", "General"}:
+            intent_category = "General"
+
+        is_complaint = has_complaint or intent_category == "Complaint"
+
+        return {"intent_category": intent_category, "is_complaint": is_complaint}
+    except Exception as e:
+        logger.error("[Analytics] Classification failed: %s", e)
+        return {"intent_category": "General", "is_complaint": False}
+
+
 async def log_interaction(
     db: AsyncSession,
     conversation_id: uuid.UUID,
     user_message: str,
     bot_response: str,
-    llm_provider: Optional[GroqLLMProvider] = None,
+    classification: Optional[dict] = None,
 ) -> Optional[InteractionLog]:
-    """Classify and save a user-bot interaction log to the database."""
+    """Save a user-bot interaction log to the database.
+
+    Args:
+        classification: Pre-computed dict from ``classify_interaction()``.
+                        If ``None``, defaults to General / no-complaint.
+    """
     try:
         products_list = extract_product_mentions(user_message)
 
-        intent_category = "General"
-        is_complaint = False
-
-        if llm_provider is not None:
-            # Get primary intent
-            intent_category = await llm_provider.classify_user_intent(user_message)
-            if intent_category not in {"Inquiry", "Complaint", "Appointment", "General"}:
-                intent_category = "General"
-
-            # Independently detect complaint even if intent is Inquiry or General
-            has_complaint = await llm_provider.detect_complaint(user_message)
-            is_complaint = has_complaint or intent_category == "Complaint"
+        if classification:
+            intent_category = classification.get("intent_category", "General")
+            is_complaint = classification.get("is_complaint", False)
         else:
             intent_category = "General"
             is_complaint = False

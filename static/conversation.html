@@ -691,6 +691,7 @@
         let currentAiMsgElement = null; // Container for active AI bubble streaming text
         let lastAiMsgElement = null;
         let pendingReferences = [];
+        let pendingAudioSegmentId = null;
         const segmentElements = new Map();
 
         let audioChunks = [];
@@ -710,6 +711,7 @@
         // --- WebSocket Management ---
         function connect() {
             ws = new WebSocket(`${wsProtocol}//${window.location.host}/api/conversation`);
+            ws.binaryType = 'arraybuffer';
             ws.onopen = () => {
                 statusText.innerText = 'Online';
                 statusDot.className = 'status-dot';
@@ -725,6 +727,14 @@
         }
 
         function handleMessage(event) {
+            if (typeof event.data !== 'string') {
+                if (pendingAudioSegmentId) {
+                    attachBinaryAudioToChunk(pendingAudioSegmentId, event.data);
+                    pendingAudioSegmentId = null;
+                }
+                return;
+            }
+
             const data = JSON.parse(event.data);
             
             if (data.error) {
@@ -760,6 +770,8 @@
                 // Streamed text sentence from AI; audio may arrive separately.
                 console.log('[DEBUG] Chunk received:', data.text.substring(0, 100));
                 updateAiMessageChunk(data);
+            } else if (data.type === 'audio_meta') {
+                pendingAudioSegmentId = data.segment_id || null;
             } else if (data.type === 'audio') {
                 attachAudioToChunk(data);
             } else if (data.type === 'done') {
@@ -778,6 +790,7 @@
 
         function resetToReady() {
             audioChunks = [];
+            pendingAudioSegmentId = null;
             voiceState.innerText = "Ready";
             setOrbState('idle');
             drawFlatLine();
@@ -826,6 +839,23 @@
             const audioUrl = URL.createObjectURL(blob);
             playbackQueue.push({
                 segmentId: data.segment_id,
+                text: span.innerText,
+                audioUrl
+            });
+            if (!isPlaying) {
+                playNext();
+            }
+        }
+
+        function attachBinaryAudioToChunk(segmentId, audioBytes) {
+            if (!segmentId) return;
+            const span = segmentElements.get(segmentId);
+            if (!span) return;
+
+            const blob = new Blob([audioBytes], { type: 'audio/wav' });
+            const audioUrl = URL.createObjectURL(blob);
+            playbackQueue.push({
+                segmentId,
                 text: span.innerText,
                 audioUrl
             });
@@ -939,6 +969,7 @@
             player.pause();
             player.src = "";
             isPlaying = false;
+            pendingAudioSegmentId = null;
 
             // Revoke active audio URL blobs to free RAM
             playbackQueue.forEach(c => {

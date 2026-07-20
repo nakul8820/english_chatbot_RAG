@@ -117,4 +117,4 @@ class InteractionLog(Base):
     products_inquired: Mapped[Optional[str]] = mapped_column(Text, default="[]")  # JSON string of products list
     is_complaint: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
-
+    

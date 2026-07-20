@@ -64,6 +64,7 @@ db/voice_chat.db
 models/stt/ggml-*.bin
 models/tts/tts_models--*
 models/tts/vocoder_models--*
+models/*
 
 # RAG database
 rag_db/
@@ -105,3 +106,22 @@ Mirwah_*.md
 *zara*.md
 static/mirwah*
 scripts/ingest_mirwah.py
+model/
+
+models
+Communication_Crafts_Company_Profile.docx
+Mirwah_Jewels_Brand_Compendium.docx
+plan-groqMockRagFix.prompt.md
+
+# ignore sqlite databases
+*.db
+*.db-shm
+*.db-wal
+
+# Media and large document files
+*.mp4
+*.mp3
+*.wav
+*.zip
+*.rtf
+*.docx

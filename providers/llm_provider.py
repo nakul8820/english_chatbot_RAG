@@ -77,16 +77,19 @@ class GroqLLMProvider:
             logger.warning("RAG classifier failed: %s", e)
             return False
 
-    async def classify_user_intent(self, user_text: str) -> str:
+    async def classify_user_intent(self, user_text: str, *, context: str = "") -> str:
         if not self.client:
             return "General"
 
         system = (
             "You are a customer request intent classifier. "
             "Read the user's message and choose exactly one category: Inquiry, Complaint, Appointment, General. "
-            "Only answer with one of these words and nothing else."
+            "Only answer with one of these words and nothing else. "
+            "If the user's message is a short reply like yes, no, okay, sure, or maybe, use the conversation context to infer what it is answering."
         )
+        context_block = f"Conversation context:\n{context.strip()}\n\n" if context.strip() else ""
         user = (
+            f"{context_block}"
             f"User message: \"{user_text.strip()}\"\n\n"
             "If the user is asking about products, services, prices, or details, answer: Inquiry.\n"
             "If the user is reporting a bad experience, poor service, or dissatisfaction, answer: Complaint.\n"
@@ -112,7 +115,7 @@ class GroqLLMProvider:
             logger.warning("User intent classifier failed: %s", e)
             return "General"
 
-    async def detect_complaint(self, user_text: str) -> bool:
+    async def detect_complaint(self, user_text: str, *, context: str = "") -> bool:
         """Independently detect if message contains complaint/dissatisfaction, regardless of main intent."""
         if not self.client:
             return False
@@ -120,9 +123,12 @@ class GroqLLMProvider:
         system = (
             "You are a complaint detector. "
             "Determine if the user's message expresses dissatisfaction, complaint, or bad experience. "
-            "Answer only 'yes' or 'no'."
+            "Answer only 'yes' or 'no'. "
+            "If the user's message is a short reply like yes, no, okay, sure, or maybe, use the conversation context to infer whether the reply indicates dissatisfaction."
         )
+        context_block = f"Conversation context:\n{context.strip()}\n\n" if context.strip() else ""
         user = (
+            f"{context_block}"
             f"Message: \"{user_text.strip()}\"\n\n"
             "Does this message contain a complaint, bad experience report, or dissatisfaction?\n"
             "Answer only 'yes' or 'no'."

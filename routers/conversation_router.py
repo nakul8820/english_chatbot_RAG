@@ -3,6 +3,8 @@ import base64
 import logging
 import time
 import asyncio
+import io
+import wave
 from uuid import UUID
 from typing import Optional, Union, List
 
@@ -27,7 +29,7 @@ from services.conversation_service import (
     next_seq,
 )
 from services.tts_chunking import chunk_for_natural_speech, expand_abbreviations_for_tts, convert_digit_spellings_to_digits_in_chunk
-from services.analytics_service import log_interaction
+from services.analytics_service import build_classification_context, classify_interaction, log_interaction
 from routers.rag_router import get_rag_provider
 from core.factory import _load_config
 
@@ -271,6 +273,53 @@ def is_rag_classifier_enabled() -> bool:
     return bool(cfg.get("rag", {}).get("classifier", {}).get("enabled", False))
 
 
+def log_rag_decision(
+    *,
+    user_text: str,
+    use_rag: bool,
+    llm_available: bool,
+    classifier_enabled: bool,
+    classifier_result: Optional[bool],
+    effective_use_rag: bool,
+) -> None:
+    if not use_rag:
+        reason = "client_disabled"
+    elif not llm_available:
+        reason = "llm_unavailable"
+    elif not classifier_enabled:
+        reason = "classifier_disabled"
+    elif classifier_result is False:
+        reason = "classifier_blocked"
+    elif classifier_result is True:
+        reason = "classifier_allowed"
+    else:
+        reason = "classifier_not_run"
+
+    logger.info(
+        "[RAG] decision requested=%s llm_available=%s classifier_enabled=%s "
+        "classifier_result=%s final_enabled=%s reason=%s text=%r",
+        use_rag,
+        llm_available,
+        classifier_enabled,
+        classifier_result,
+        effective_use_rag,
+        reason,
+        user_text.strip()[:120],
+    )
+
+
+def wav_duration_ms(audio_bytes: bytes) -> Optional[float]:
+    try:
+        with wave.open(io.BytesIO(audio_bytes), "rb") as wav_f:
+            frames = wav_f.getnframes()
+            sample_rate = wav_f.getframerate()
+            if not sample_rate:
+                return None
+            return round((frames / float(sample_rate)) * 1000.0, 2)
+    except Exception:
+        return None
+
+
 @router.websocket("/conversation")
 async def websocket_conversation(websocket: WebSocket):
     """
@@ -292,322 +341,354 @@ async def websocket_conversation(websocket: WebSocket):
     db_enabled = getattr(websocket.app.state, "db_enabled", False)
     # Reuse one conversation per socket unless the client sends another id.
     sticky_conversation_id: Optional[UUID] = None
+    abort_event = asyncio.Event()
+    # Allows client to cancel or temporarily disable server-side TTS generation
+    tts_cancel_event = asyncio.Event()
+    # Current turn cancellation event.
+    current_turn_task: Optional[asyncio.Task] = None
+    current_turn_abort_event: Optional[asyncio.Event] = None
+    # Keep a default output preference for this connection
+    current_output_type = "audio"
+    send_lock = asyncio.Lock()
+    incoming: asyncio.Queue[Optional[dict]] = asyncio.Queue()
 
-    try:
-        while True:
-            data = await websocket.receive_text()
+    async def safe_send_json(payload: dict) -> bool:
+        if abort_event.is_set():
+            return False
+        try:
+            async with send_lock:
+                await websocket.send_json(payload)
+            return True
+        except (WebSocketDisconnect, RuntimeError, asyncio.CancelledError) as e:
+            abort_event.set()
+            logger.info("Conversation websocket closed while sending JSON: %s", e)
+            return False
+        except Exception as e:
+            abort_event.set()
+            logger.warning("Conversation websocket send_json failed: %s", e)
+            return False
+
+    async def safe_send_bytes(data: bytes) -> bool:
+        if abort_event.is_set():
+            return False
+        try:
+            async with send_lock:
+                await websocket.send_bytes(data)
+            return True
+        except (WebSocketDisconnect, RuntimeError, asyncio.CancelledError) as e:
+            abort_event.set()
+            logger.info("Conversation websocket closed while sending bytes: %s", e)
+            return False
+        except Exception as e:
+            abort_event.set()
+            logger.warning("Conversation websocket send_bytes failed: %s", e)
+            return False
+
+    async def receive_loop():
+        while not abort_event.is_set():
+            try:
+                data = await websocket.receive_text()
+            except WebSocketDisconnect:
+                logger.info("Client disconnected from conversation websocket.")
+                abort_event.set()
+                await incoming.put(None)
+                break
             try:
                 payload = json.loads(data)
             except json.JSONDecodeError:
-                await websocket.send_json({"error": "Invalid JSON payload"})
+                if not await safe_send_json({"error": "Invalid JSON payload"}):
+                    abort_event.set()
+                    await incoming.put(None)
+                    break
                 continue
+            await incoming.put(payload)
 
-            input_type = payload.get("input_type", "text")
-            output_type = payload.get("output_type", "audio")
-            legacy_system = payload.get("system_prompt")
-            if legacy_system:
-                legacy_system = legacy_system.strip()
-                if not legacy_system or legacy_system == "You are a helpful Hinglish assistant. Keep it brief.":
-                    legacy_system = None
-            use_rag = payload.get("use_rag", True)
-            effective_use_rag = bool(use_rag) and llm_provider.is_available
-            request_started = time.perf_counter()
+    async def handle_turn(payload: dict, turn_abort_event: asyncio.Event) -> None:
+        nonlocal current_output_type, sticky_conversation_id
+        input_type = payload.get("input_type", "text")
+        output_type = payload.get("output_type", current_output_type or "audio")
+        legacy_system = payload.get("system_prompt")
+        if legacy_system:
+            legacy_system = legacy_system.strip()
+            if not legacy_system or legacy_system == "You are a helpful Hinglish assistant. Keep it brief.":
+                legacy_system = None
+        use_rag = payload.get("use_rag", True)
+        llm_available = bool(llm_provider.is_available)
+        classifier_enabled = is_rag_classifier_enabled()
+        effective_use_rag = bool(use_rag) and llm_available
+        rag_classifier_result: Optional[bool] = None
+        request_started = time.perf_counter()
 
-            conv_uuid = _uuid_or_none(payload.get("conversation_id")) or sticky_conversation_id
-            profile_was_supplied = "assistant_profile_id" in payload
-            profile_uuid = _uuid_or_none(payload.get("assistant_profile_id"))
+        conv_uuid = _uuid_or_none(payload.get("conversation_id")) or sticky_conversation_id
+        profile_was_supplied = "assistant_profile_id" in payload
+        profile_uuid = _uuid_or_none(payload.get("assistant_profile_id"))
 
-            user_text = ""
+        user_text = ""
 
-            if input_type == "audio":
-                audio_b64 = payload.get("audio_b64")
-                if not audio_b64:
-                    await websocket.send_json({"error": "Missing audio_b64 field"})
-                    continue
-                try:
-                    audio_bytes = base64.b64decode(audio_b64)
-                    stt_started = time.perf_counter()
-                    stt_result = stt_provider.transcribe(audio_bytes)
-                    print(
-                        f"[LATENCY] stt_ms="
-                        f"{(time.perf_counter() - stt_started) * 1000:.0f}"
-                    )
-                    user_text = stt_result.get("text", "")
-                    await websocket.send_json({"type": "stt_result", "text": user_text})
-                except Exception as e:
-                    logger.error("STT Error: %s", e)
-                    await websocket.send_json({"error": f"STT failed: {str(e)}"})
-                    continue
-            else:
-                user_text = payload.get("text", "")
-
-            if effective_use_rag and is_rag_classifier_enabled():
-                classifier_allowed = await llm_provider.classify_rag_intent(user_text)
-                effective_use_rag = effective_use_rag and classifier_allowed
-
-            if use_rag and not effective_use_rag:
-                logger.warning(
-                    "RAG requested but disabled by classifier or unavailable; skipping RAG retrieval."
-                )
-
-            if not user_text.strip():
-                await websocket.send_json({"error": "Empty input text"})
-                continue
-
-            turn_started = request_started
-            first_text_sent = False
-            first_audio_sent = False
-            logger.info(
-                f"[TURN] input_type={input_type} output_type={output_type} "
-                f"use_rag={bool(use_rag)} text={user_text.strip()[:120]!r}"
-            )
-            token_acc: list[str] = []
-
-            async def tee_llm(stream):
-                async for t in stream:
-                    token_acc.append(t)
-                    yield t
-
-            async def stream_segments(speech_stream, *, output_type: str, label: str):
-                nonlocal first_text_sent, first_audio_sent
-                segment_count = 0
-                
-                tts_queue = asyncio.Queue()
-                
-                async def tts_worker():
-                    nonlocal first_audio_sent
-                    while True:
-                        item = await tts_queue.get()
-                        if item is None:
-                            tts_queue.task_done()
-                            break
-                        seg_id, seg_text, s_count = item
-                        try:
-                            tts_started = time.perf_counter()
-                            # Expand abbreviations for TTS pronunciation (e.g., "Opp." → "Opposite")
-                            seg_text_for_tts = expand_abbreviations_for_tts(seg_text)
-                            # Preprocess segment text for TTS-friendly formatting
-                            seg_text_for_tts = preprocess_text(seg_text_for_tts)
-                            audio_bytes = await asyncio.to_thread(tts_provider.synthesize, seg_text_for_tts)
-                            audio_b64 = base64.b64encode(audio_bytes).decode("utf-8")
-                            
-                            if not first_audio_sent:
-                                first_audio_sent = True
-                            
-                            await websocket.send_json(
-                                {
-                                    "type": "audio",
-                                    "segment_id": seg_id,
-                                    "audio_b64": audio_b64,
-                                }
-                            )
-                        except Exception as e:
-                            logger.error("TTS error on segment: %s", e)
-                            await websocket.send_json(
-                                {
-                                    "type": "audio",
-                                    "segment_id": seg_id,
-                                    "audio_b64": None,
-                                    "error": str(e),
-                                }
-                            )
-                        finally:
-                            tts_queue.task_done()
-
-                worker_task = None
-                if output_type != "text":
-                    worker_task = asyncio.create_task(tts_worker())
-
-                async def parse_follow_up(stream):
-                    is_follow_up = False
-                    async for chunk in stream:
-                        if "<FOLLOW_UP>" in chunk:
-                            is_follow_up = True
-                            chunk = chunk.replace("<FOLLOW_UP>", "")
-                        
-                        was_follow_up_before = is_follow_up
-                        
-                        if "</FOLLOW_UP>" in chunk:
-                            chunk = chunk.replace("</FOLLOW_UP>", "")
-                            is_follow_up = False
-                            
-                        if chunk.strip():
-                            yield chunk, was_follow_up_before
-
-                async for segment, is_seg_follow_up in parse_follow_up(speech_stream):
-                    segment_count += 1
-                    segment_id = f"{int(turn_started * 1000)}-{segment_count}"
-                    if not first_text_sent:
-                        first_text_sent = True
-
-                    # Convert digit spellings to digits for UI display
-                    segment_for_ui = convert_digit_spellings_to_digits_in_chunk(segment)
-                    # Also expand abbreviations for cleaner UI display (e.g., "Opp." → "Opposite")
-                    segment_for_ui = expand_abbreviations_for_tts(segment_for_ui)
-                    
-                    await websocket.send_json(
-                        {
-                            "type": "chunk",
-                            "segment_id": segment_id,
-                            "text": segment_for_ui,
-                            "audio_b64": None,
-                            "speech": output_type != "text",
-                            "is_follow_up": is_seg_follow_up,
-                        }
-                    )
-
-                    if output_type != "text":
-                        await tts_queue.put((segment_id, segment, segment_count))
-
-                if output_type != "text":
-                    await tts_queue.join()
-                    await tts_queue.put(None)
-                    await worker_task
-
+        if input_type == "audio":
+            audio_b64 = payload.get("audio_b64")
+            if not audio_b64:
+                if not await safe_send_json({"error": "Missing audio_b64 field"}):
+                    return
+                return
             try:
-                if db_enabled:
-                    async with async_session_maker() as session:
-                        conv = await get_or_create_conversation(session, conv_uuid, profile_uuid)
-                        if profile_was_supplied:
-                            conv.assistant_profile_id = profile_uuid
-                        elif conv.assistant_profile_id and not profile_uuid:
-                            profile_uuid = conv.assistant_profile_id
+                audio_bytes = base64.b64decode(audio_b64)
+                stt_started = time.perf_counter()
+                stt_result = await asyncio.to_thread(stt_provider.transcribe, audio_bytes)
+                print(
+                    f"[LATENCY] stt_ms={(time.perf_counter() - stt_started) * 1000:.0f}"
+                )
+                user_text = stt_result.get("text", "")
+                if not await safe_send_json({"type": "stt_result", "text": user_text}):
+                    return
+            except Exception as e:
+                logger.error("STT Error: %s", e)
+                if not await safe_send_json({"error": f"STT failed: {str(e)}"}):
+                    return
+                return
+        else:
+            user_text = payload.get("text", "")
 
-                        profile = await get_profile(session, profile_uuid)
+        if not user_text.strip():
+            if not await safe_send_json({"error": "Empty input text"}):
+                return
+            return
 
-                        rag_results = retrieve_app_rag_results(
-                            user_text,
-                            use_rag=effective_use_rag,
+        if not current_output_type and payload.get("output_type"):
+            current_output_type = payload.get("output_type")
+
+        rag_classifier_task = None
+        if effective_use_rag and classifier_enabled:
+            rag_classifier_task = asyncio.create_task(
+                llm_provider.classify_rag_intent(user_text)
+            )
+
+        turn_started = request_started
+        first_text_sent = False
+        first_audio_sent = False
+        logger.info(
+            f"[TURN] input_type={input_type} output_type={output_type} "
+            f"use_rag={bool(use_rag)} text={user_text.strip()[:120]!r}"
+        )
+        token_acc: list[str] = []
+
+        async def tee_llm(stream):
+            async for t in stream:
+                token_acc.append(t)
+                yield t
+
+        async def stream_segments(speech_stream, *, output_type: str, label: str):
+            nonlocal first_text_sent, first_audio_sent
+            segment_count = 0
+            tts_queue = asyncio.Queue()
+
+            async def tts_worker():
+                nonlocal first_audio_sent
+                while True:
+                    item = await tts_queue.get()
+                    if item is None:
+                        tts_queue.task_done()
+                        break
+                    seg_id, seg_text, s_count = item
+                    try:
+                        if abort_event.is_set() or tts_cancel_event.is_set() or turn_abort_event.is_set():
+                            continue
+                        tts_started = time.perf_counter()
+                        seg_text_for_tts = expand_abbreviations_for_tts(seg_text)
+                        seg_text_for_tts = preprocess_text(seg_text_for_tts)
+                        audio_bytes = await asyncio.to_thread(tts_provider.synthesize, seg_text_for_tts)
+                        if not audio_bytes:
+                            logger.warning("Skipping empty TTS audio for segment %s", seg_id)
+                            continue
+                        tts_latency_ms = round((time.perf_counter() - tts_started) * 1000, 2)
+                        audio_duration_ms = wav_duration_ms(audio_bytes)
+                        audio_gap_ms = (
+                            round(tts_latency_ms - audio_duration_ms, 2)
+                            if audio_duration_ms is not None
+                            else None
                         )
-                        rag_context = format_rag_context(rag_results)
-
-                        persona = profile.persona_text if profile else ""
-                        company = profile.company_context_text if profile else ""
-                        temperature = (
-                            profile.llm_temperature if profile else 0.7
+                        logger.info(
+                            "[LATENCY] tts_segment_ms=%.2f audio_ms=%s synth_minus_audio_ms=%s segment_id=%s chars=%d label=%s",
+                            tts_latency_ms,
+                            f"{audio_duration_ms:.2f}" if audio_duration_ms is not None else "unknown",
+                            f"{audio_gap_ms:.2f}" if audio_gap_ms is not None else "unknown",
+                            seg_id,
+                            len(seg_text_for_tts),
+                            label,
                         )
 
-                        sys_prompt = build_system_prompt(
-                            persona=persona or DEFAULT_SYSTEM_FALLBACK,
-                            company=company,
-                            rolling_summary=conv.rolling_summary or "",
-                            rag_context=rag_context,
-                            legacy_override=legacy_system,
-                        )
-
-                        seq_u = await next_seq(session, conv.id)
-                        session.add(
-                            Message(
-                                conversation_id=conv.id,
-                                role="user",
-                                content=user_text.strip(),
-                                seq=seq_u,
+                        if not first_audio_sent:
+                            first_audio_sent = True
+                            logger.info(
+                                "[LATENCY] first_tts_audio_ms=%.2f label=%s segment_id=%s",
+                                (time.perf_counter() - turn_started) * 1000,
+                                label,
+                                seg_id,
                             )
-                        )
-                        await session.flush()
 
-                        recent = await load_recent_messages(session, conv)
-                        messages = [{"role": "system", "content": sys_prompt}]
-                        messages.extend(recent)
-
-                        await websocket.send_json(
+                        if tts_cancel_event.is_set() or abort_event.is_set() or turn_abort_event.is_set():
+                            continue
+                        if not await safe_send_json(
                             {
-                                "type": "meta",
-                                "conversation_id": str(conv.id),
-                                "assistant_profile_id": str(profile.id)
-                                if profile
-                                else None,
-                                "rag": {
-                                    "enabled": effective_use_rag,
-                                    "chunks": len(rag_results),
-                                    "sources": rag_sources(rag_results),
-                                    "references": rag_references(rag_results),
-                                },
+                                "type": "audio_meta",
+                                "segment_id": seg_id,
+                                "mime_type": "audio/wav",
                             }
-                        )
-
-                        logger.debug("System prompt length: %d", len(sys_prompt))
-                        logger.debug("Recent messages count: %d", len(recent))
-                        
-                        if not sys_prompt.strip():
-                            logger.error("System prompt is empty; aborting LLM call.")
-                            await websocket.send_json({"error": "Internal error: empty system prompt"})
+                        ):
+                            abort_event.set()
                             continue
-                        if not messages:
-                            logger.error("Message list is empty; aborting LLM call.")
-                            await websocket.send_json({"error": "Internal error: empty messages for LLM"})
+                        if not await safe_send_bytes(audio_bytes):
+                            abort_event.set()
                             continue
+                    except asyncio.CancelledError:
+                        abort_event.set()
+                        logger.info("TTS worker cancelled for segment %s", seg_id)
+                        continue
+                    except Exception as e:
+                        logger.error("TTS error on segment %s: %r", seg_id, e)
+                        if not await safe_send_json(
+                            {
+                                "type": "audio",
+                                "segment_id": seg_id,
+                                "audio_b64": None,
+                                "error": str(e),
+                            }
+                        ):
+                            abort_event.set()
+                            continue
+                    finally:
+                        tts_queue.task_done()
 
-                        raw_stream = llm_provider.generate_stream_messages(
-                            messages, temperature=temperature
+            worker_task = None
+            if output_type != "text":
+                worker_task = asyncio.create_task(tts_worker())
+
+            async def parse_follow_up(stream):
+                is_follow_up = False
+                async for chunk in stream:
+                    if turn_abort_event.is_set() or abort_event.is_set():
+                        break
+                    if "<FOLLOW_UP>" in chunk:
+                        is_follow_up = True
+                        chunk = chunk.replace("<FOLLOW_UP>", "")
+
+                    was_follow_up_before = is_follow_up
+
+                    if "</FOLLOW_UP>" in chunk:
+                        chunk = chunk.replace("</FOLLOW_UP>", "")
+                        is_follow_up = False
+
+                    if chunk.strip():
+                        yield chunk, was_follow_up_before
+
+            async for segment, is_seg_follow_up in parse_follow_up(speech_stream):
+                if abort_event.is_set() or turn_abort_event.is_set():
+                    break
+                segment_count += 1
+                segment_id = f"{int(turn_started * 1000)}-{segment_count}"
+                if not first_text_sent:
+                    first_text_sent = True
+
+                segment_for_ui = convert_digit_spellings_to_digits_in_chunk(segment)
+                segment_for_ui = expand_abbreviations_for_tts(segment_for_ui)
+
+                if not await safe_send_json(
+                    {
+                        "type": "chunk",
+                        "segment_id": segment_id,
+                        "text": segment_for_ui,
+                        "audio_b64": None,
+                        "speech": output_type != "text",
+                        "is_follow_up": is_seg_follow_up,
+                    }
+                ):
+                    abort_event.set()
+                    break
+
+                if output_type != "text" and not turn_abort_event.is_set() and not abort_event.is_set():
+                    await tts_queue.put((segment_id, segment, segment_count))
+
+            if output_type != "text":
+                await tts_queue.join()
+                await tts_queue.put(None)
+                await worker_task
+
+        try:
+            if db_enabled:
+                async with async_session_maker() as session:
+                    conv = await get_or_create_conversation(session, conv_uuid, profile_uuid)
+                    if profile_was_supplied:
+                        conv.assistant_profile_id = profile_uuid
+                    elif conv.assistant_profile_id and not profile_uuid:
+                        profile_uuid = conv.assistant_profile_id
+
+                    profile = await get_profile(session, profile_uuid)
+
+                    if rag_classifier_task is not None:
+                        try:
+                            rag_classifier_result = await rag_classifier_task
+                        except Exception as e:
+                            logger.warning("RAG classifier failed: %s", e)
+                            rag_classifier_result = False
+                        effective_use_rag = effective_use_rag and bool(rag_classifier_result)
+
+                    log_rag_decision(
+                        user_text=user_text,
+                        use_rag=bool(use_rag),
+                        llm_available=llm_available,
+                        classifier_enabled=classifier_enabled,
+                        classifier_result=rag_classifier_result,
+                        effective_use_rag=effective_use_rag,
+                    )
+
+                    if use_rag and not effective_use_rag:
+                        logger.warning(
+                            "RAG requested but disabled by classifier or unavailable; skipping RAG retrieval."
                         )
-                        speech_stream = chunk_for_natural_speech(tee_llm(raw_stream))
-                        await stream_segments(
-                            speech_stream,
-                            output_type=output_type,
-                            label=f"conversation={conv.id}",
-                        )
 
-                        full_reply = "".join(token_acc).strip()
-                        # Convert any digit spellings back to digits for UI display
-                        full_reply = convert_digit_spellings_to_digits(full_reply)
-                        if not full_reply:
-                            full_reply = "(empty response)"
-
-                        seq_a = await next_seq(session, conv.id)
-                        session.add(
-                            Message(
-                                conversation_id=conv.id,
-                                role="assistant",
-                                content=full_reply,
-                                seq=seq_a,
-                            )
-                        )
-                        await session.flush()
-
-                        # Log turn for analytics
-                        analytics_log = await log_interaction(
-                            session,
-                            conv.id,
-                            user_text.strip(),
-                            full_reply,
-                            llm_provider=llm_provider,
-                        )
-                        if analytics_log:
-                            logger.debug(
-                                f"[ANALYTICS] Classified: intent={analytics_log.intent_category}, "
-                                f"is_complaint={analytics_log.is_complaint}, "
-                                f"products={analytics_log.products_inquired}"
-                            )
-
-                        async def summarizer(previous_summary: str, transcript: str) -> str:
-                            return await llm_provider.summarize_conversation(
-                                previous_summary=previous_summary,
-                                transcript=transcript,
-                            )
-
-                        await maybe_fold_summary(session, conv, summarizer)
-                        await session.commit()
-                        sticky_conversation_id = conv.id
-                else:
                     rag_results = retrieve_app_rag_results(
                         user_text,
                         use_rag=effective_use_rag,
                     )
                     rag_context = format_rag_context(rag_results)
-                    system_prompt = build_system_prompt(
-                        persona=DEFAULT_SYSTEM_FALLBACK,
-                        company="",
-                        rolling_summary="",
+
+                    persona = profile.persona_text if profile else ""
+                    company = profile.company_context_text if profile else ""
+                    temperature = (
+                        profile.llm_temperature if profile else 0.7
+                    )
+
+                    sys_prompt = build_system_prompt(
+                        persona=persona or DEFAULT_SYSTEM_FALLBACK,
+                        company=company,
+                        rolling_summary=conv.rolling_summary or "",
                         rag_context=rag_context,
                         legacy_override=legacy_system,
                     )
-                    
-                    await websocket.send_json(
+
+                    seq_u = await next_seq(session, conv.id)
+                    session.add(
+                        Message(
+                            conversation_id=conv.id,
+                            role="user",
+                            content=user_text.strip(),
+                            seq=seq_u,
+                        )
+                    )
+                    await session.flush()
+
+                    recent = await load_recent_messages(session, conv)
+                    messages = [{"role": "system", "content": sys_prompt}]
+                    messages.extend(recent)
+                    classifier_context = build_classification_context(recent)
+
+                    if not await safe_send_json(
                         {
                             "type": "meta",
-                            "conversation_id": None,
-                            "assistant_profile_id": None,
+                            "conversation_id": str(conv.id),
+                            "assistant_profile_id": str(profile.id)
+                            if profile
+                            else None,
                             "rag": {
                                 "enabled": effective_use_rag,
                                 "chunks": len(rag_results),
@@ -615,39 +696,250 @@ async def websocket_conversation(websocket: WebSocket):
                                 "references": rag_references(rag_results),
                             },
                         }
+                    ):
+                        return
+
+                    logger.debug("System prompt length: %d", len(sys_prompt))
+                    logger.debug("Recent messages count: %d", len(recent))
+                    
+                    if not sys_prompt.strip():
+                        logger.error("System prompt is empty; aborting LLM call.")
+                        if not await safe_send_json({"error": "Internal error: empty system prompt"}):
+                            return
+                        return
+                    if not messages:
+                        logger.error("Message list is empty; aborting LLM call.")
+                        if not await safe_send_json({"error": "Internal error: empty messages for LLM"}):
+                            return
+                        return
+
+                    classify_task = asyncio.create_task(
+                        classify_interaction(
+                            user_text.strip(),
+                            llm_provider,
+                            context=classifier_context,
+                        )
                     )
-                    
-                    token_acc_stateless = []
-                    async def tee_llm_stateless(stream):
-                        async for t in stream:
-                            token_acc_stateless.append(t)
-                            yield t
-                    
-                    raw_stream = llm_provider.generate_stream(system_prompt, user_text.strip())
-                    speech_stream = chunk_for_natural_speech(tee_llm_stateless(raw_stream))
+
+                    raw_stream = llm_provider.generate_stream_messages(
+                        messages, temperature=temperature
+                    )
+                    speech_stream = chunk_for_natural_speech(tee_llm(raw_stream))
                     await stream_segments(
                         speech_stream,
                         output_type=output_type,
-                        label="stateless",
-                    )
-                    
-                    full_reply_stateless = "".join(token_acc_stateless).strip()
-                    # Convert any digit spellings back to digits for UI display
-                    full_reply_stateless = convert_digit_spellings_to_digits(full_reply_stateless)
-                    
-                    print(
-                        f"[LATENCY] stateless total_ms="
-                        f"{(time.perf_counter() - turn_started) * 1000:.0f}"
+                        label=f"conversation={conv.id}",
                     )
 
-                await websocket.send_json({"type": "done"})
+                    full_reply = "".join(token_acc).strip()
+                    full_reply = convert_digit_spellings_to_digits(full_reply)
+                    if not full_reply:
+                        full_reply = "(empty response)"
 
-            except Exception as e:
-                logger.exception("Pipeline error")
-                await websocket.send_json({"error": f"Pipeline failed: {str(e)}"})
+                    seq_a = await next_seq(session, conv.id)
+                    session.add(
+                        Message(
+                            conversation_id=conv.id,
+                            role="assistant",
+                            content=full_reply,
+                            seq=seq_a,
+                        )
+                    )
+                    await session.flush()
 
+                    classification = await classify_task
+
+                    analytics_log = await log_interaction(
+                        session,
+                        conv.id,
+                        user_text.strip(),
+                        full_reply,
+                        classification=classification,
+                    )
+                    if analytics_log:
+                        logger.debug(
+                            f"[ANALYTICS] Classified: intent={analytics_log.intent_category}, "
+                            f"is_complaint={analytics_log.is_complaint}, "
+                            f"products={analytics_log.products_inquired}"
+                        )
+
+                    async def summarizer(previous_summary: str, transcript: str) -> str:
+                        return await llm_provider.summarize_conversation(
+                            previous_summary=previous_summary,
+                            transcript=transcript,
+                        )
+
+                    await maybe_fold_summary(session, conv, summarizer)
+                    await session.commit()
+                    sticky_conversation_id = conv.id
+            else:
+                if rag_classifier_task is not None:
+                    try:
+                        rag_classifier_result = await rag_classifier_task
+                    except Exception as e:
+                        logger.warning("RAG classifier failed: %s", e)
+                        rag_classifier_result = False
+                    effective_use_rag = effective_use_rag and bool(rag_classifier_result)
+
+                log_rag_decision(
+                    user_text=user_text,
+                    use_rag=bool(use_rag),
+                    llm_available=llm_available,
+                    classifier_enabled=classifier_enabled,
+                    classifier_result=rag_classifier_result,
+                    effective_use_rag=effective_use_rag,
+                )
+
+                if use_rag and not effective_use_rag:
+                    logger.warning(
+                        "RAG requested but disabled by classifier or unavailable; skipping RAG retrieval."
+                    )
+
+                rag_results = retrieve_app_rag_results(
+                    user_text,
+                    use_rag=effective_use_rag,
+                )
+                rag_context = format_rag_context(rag_results)
+                system_prompt = build_system_prompt(
+                    persona=DEFAULT_SYSTEM_FALLBACK,
+                    company="",
+                    rolling_summary="",
+                    rag_context=rag_context,
+                    legacy_override=legacy_system,
+                )
+                
+                if not await safe_send_json(
+                    {
+                        "type": "meta",
+                        "conversation_id": None,
+                        "assistant_profile_id": None,
+                        "rag": {
+                            "enabled": effective_use_rag,
+                            "chunks": len(rag_results),
+                            "sources": rag_sources(rag_results),
+                            "references": rag_references(rag_results),
+                        },
+                    }
+                ):
+                    return
+                
+                token_acc_stateless = []
+                async def tee_llm_stateless(stream):
+                    async for t in stream:
+                        token_acc_stateless.append(t)
+                        yield t
+                
+                raw_stream = llm_provider.generate_stream(system_prompt, user_text.strip())
+                speech_stream = chunk_for_natural_speech(tee_llm_stateless(raw_stream))
+                await stream_segments(
+                    speech_stream,
+                    output_type=output_type,
+                    label="stateless",
+                )
+                
+                full_reply_stateless = "".join(token_acc_stateless).strip()
+                full_reply_stateless = convert_digit_spellings_to_digits(full_reply_stateless)
+                
+                print(
+                    f"[LATENCY] stateless total_ms={(time.perf_counter() - turn_started) * 1000:.0f}"
+                )
+
+            if not await safe_send_json({"type": "done"}):
+                return
+
+        except Exception as e:
+            if abort_event.is_set() or isinstance(e, WebSocketDisconnect):
+                logger.info("Conversation websocket ended during pipeline execution.")
+                return
+            logger.exception("Pipeline error")
+            if not await safe_send_json({"error": f"Pipeline failed: {str(e)}"}):
+                return
+
+    receiver_task = asyncio.create_task(receive_loop())
+    try:
+        while not abort_event.is_set():
+            payload = await incoming.get()
+            if payload is None:
+                break
+
+            if payload.get("type") == "control":
+                action = payload.get("action")
+                if action == "set_output":
+                    out = payload.get("output_type")
+                    if out == "text":
+                        tts_cancel_event.set()
+                    elif out == "audio":
+                        tts_cancel_event.clear()
+                    current_output_type = out or current_output_type
+                    await safe_send_json({"type": "control_ack", "action": "set_output", "output_type": current_output_type})
+                elif action == "cancel_tts":
+                    tts_cancel_event.set()
+                    await safe_send_json({"type": "audio_cancelled", "reason": "client_cancelled"})
+                elif action == "synthesize_text":
+                    synth_text = payload.get("text", "")
+                    if synth_text:
+                        async def _synth_and_send(txt: str):
+                            try:
+                                if abort_event.is_set() or tts_cancel_event.is_set():
+                                    return
+                                seg_id = f"synth-{int(time.time() * 1000)}"
+                                seg_text_for_tts = preprocess_text(expand_abbreviations_for_tts(txt))
+                                audio_bytes = await asyncio.to_thread(tts_provider.synthesize, seg_text_for_tts)
+                                if not audio_bytes:
+                                    await safe_send_json({"type": "audio_synthesize_failed", "error": "empty_audio"})
+                                    return
+                                if not await safe_send_json({"type": "audio_meta", "segment_id": seg_id, "mime_type": "audio/wav"}):
+                                    return
+                                await safe_send_bytes(audio_bytes)
+                            except Exception as e:
+                                logger.exception("Synthesize_text failed: %s", e)
+                                await safe_send_json({"type": "audio_synthesize_failed", "error": str(e)})
+                        asyncio.create_task(_synth_and_send(synth_text))
+                    await safe_send_json({"type": "control_ack", "action": "synthesize_text"})
+                continue
+
+            if current_turn_task is not None and not current_turn_task.done():
+                logger.info("Cancelling active turn before processing a new request.")
+                tts_cancel_event.set()
+                if current_turn_abort_event is not None:
+                    current_turn_abort_event.set()
+                current_turn_task.cancel()
+                try:
+                    await current_turn_task
+                except asyncio.CancelledError:
+                    pass
+                current_turn_task = None
+                current_turn_abort_event = None
+
+            current_turn_abort_event = asyncio.Event()
+            effective_output_type = payload.get("output_type", current_output_type or "audio")
+            if effective_output_type == "audio":
+                tts_cancel_event.clear()
+            current_turn_task = asyncio.create_task(handle_turn(payload, current_turn_abort_event))
+            try:
+                await current_turn_task
+            except asyncio.CancelledError:
+                logger.info("Active turn task cancelled.")
+            current_turn_task = None
+            current_turn_abort_event = None
     except WebSocketDisconnect:
         logger.info("Client disconnected from conversation websocket.")
+    finally:
+        abort_event.set()
+        if current_turn_task is not None and not current_turn_task.done():
+            if current_turn_abort_event is not None:
+                current_turn_abort_event.set()
+            current_turn_task.cancel()
+            try:
+                await current_turn_task
+            except asyncio.CancelledError:
+                pass
+        receiver_task.cancel()
+        try:
+            await receiver_task
+        except asyncio.CancelledError:
+            pass
+
 
 @router.get("/conversations")
 async def list_conversations(db: AsyncSession = Depends(get_session)):

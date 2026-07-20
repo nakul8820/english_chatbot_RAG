@@ -13,6 +13,8 @@
 
 import os
 import tempfile
+import librosa
+import soundfile as sf
 from core.base_stt import BaseSTTProvider
 
 
@@ -58,10 +60,6 @@ class WhisperCppProvider(BaseSTTProvider):
         Transcribe audio bytes using whisper.cpp.
         Handles conversion from various formats (WebM, etc.) to 16kHz mono WAV.
         """
-        import io
-        import librosa
-        import soundfile as sf
-
         # 1. Write incoming bytes to a temporary file first
         with tempfile.NamedTemporaryFile(suffix=".tmp", delete=False) as f:
             f.write(audio_bytes)
